@@ -116,6 +116,20 @@ pub const MAX_PROCESSORS: u16 = 6;
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct BreakpointHandle(pub NonZeroU32);
 
+/// Byte offset into a processor's debugger state, which control-space
+/// requests address: 0xa60 bytes per processor at 0x80227680, starting
+/// with the 0xa40-byte context record.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct ControlSpaceOffset(pub u32);
+
+impl ControlSpaceOffset {
+    /// Data address breakpoint register (SPR 1013), 4 bytes, big-endian.
+    /// A processor entering the debugger saves the register here and clears
+    /// it (0x801b4470); leaving, it loads the register from here
+    /// (0x801b44b8).
+    pub const DABR: Self = Self(0xa40);
+}
+
 /// How the kernel finishes the stop. The continue handler (0x801b7138)
 /// tests only the sign bit.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -168,6 +182,12 @@ pub enum Request {
     WriteBreakpoint {
         address: u64,
     },
+    /// The data block carries the bytes. The header processor names the
+    /// processor whose state is written; it need not be the one serving.
+    WriteControlSpace {
+        offset: ControlSpaceOffset,
+        length: u32,
+    },
     RestoreBreakpoint {
         handle: BreakpointHandle,
     },
@@ -194,6 +214,7 @@ impl Request {
             Self::ReadContextRange { .. } => ApiNumber::READ_CONTEXT_RANGE,
             Self::WriteContextRange { .. } => ApiNumber::WRITE_CONTEXT_RANGE,
             Self::WriteBreakpoint { .. } => ApiNumber::WRITE_BREAKPOINT,
+            Self::WriteControlSpace { .. } => ApiNumber::WRITE_CONTROL_SPACE,
             Self::RestoreBreakpoint { .. } => ApiNumber::RESTORE_BREAKPOINT,
             Self::Continue { .. } => ApiNumber::CONTINUE,
             Self::GetVersion => ApiNumber::GET_VERSION,
@@ -238,6 +259,10 @@ impl Request {
                 wire::put_le32(&mut header, 0x18, length);
             }
             Self::WriteBreakpoint { address } => wire::put_le64(&mut header, 0x10, address),
+            Self::WriteControlSpace { offset, length } => {
+                wire::put_le64(&mut header, 0x10, u64::from(offset.0));
+                wire::put_le32(&mut header, 0x18, length);
+            }
             Self::RestoreBreakpoint { handle } => wire::put_le32(&mut header, 0x10, handle.0.get()),
             Self::Continue { disposition } => {
                 wire::put_le32(&mut header, 0x10, disposition.status().0)
@@ -340,12 +365,12 @@ impl<'a> Reply<'a> {
                     data,
                 }
             }
-            ApiNumber::WRITE_VIRTUAL_MEMORY | ApiNumber::WRITE_PHYSICAL_MEMORY => {
-                ReplyBody::WriteMemory {
-                    address: wire::le64(payload, 0x10)?,
-                    actual: wire::le32(payload, 0x1c)?,
-                }
-            }
+            ApiNumber::WRITE_VIRTUAL_MEMORY
+            | ApiNumber::WRITE_PHYSICAL_MEMORY
+            | ApiNumber::WRITE_CONTROL_SPACE => ReplyBody::WriteMemory {
+                address: wire::le64(payload, 0x10)?,
+                actual: wire::le32(payload, 0x1c)?,
+            },
             ApiNumber::READ_CONTEXT_RANGE => ReplyBody::ReadContextRange {
                 offset: wire::le32(payload, 0x10)?,
                 length: wire::le32(payload, 0x14)?,

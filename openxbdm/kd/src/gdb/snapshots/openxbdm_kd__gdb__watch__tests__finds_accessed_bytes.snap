@@ -1,0 +1,10 @@
+---
+source: openxbdm/kd/src/gdb/watch.rs
+assertion_line: 184
+expression: out
+---
+doubleword store: Some(80230ee4)
+word beside: None
+byte inside: Some(80230ee6)
+string wrapping onto the watch: Some(4)
+string wrapping short of the watch: None

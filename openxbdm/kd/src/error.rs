@@ -11,6 +11,8 @@ use openxbdm_kd_core::NtStatus;
 use openxbdm_kd_core::manipulate::ApiNumber;
 use openxbdm_kd_core::session::SessionError;
 
+use crate::gdb::ProcessorSet;
+
 #[derive(Debug, thiserror::Error)]
 pub enum KdError {
     #[error("transport I/O failed")]
@@ -41,6 +43,13 @@ pub enum KdError {
         requested: usize,
         actual: usize,
     },
+    #[error(
+        "processors {processors} keep the watchpoint; the console runs, and reports each access \
+         as a stop until it restarts"
+    )]
+    WatchpointKept { processors: ProcessorSet },
+    #[error("the console runs, but still reported stops {seconds} s after the debugger session")]
+    StopsAfterRelease { seconds: u64 },
     #[error("breakpoint address {address:#x} is not 4-byte aligned")]
     UnalignedBreakpoint { address: u64 },
     #[error("the kernel rejected a breakpoint at {address:#x}")]

@@ -60,6 +60,18 @@ impl StopReport {
         // The kernel sign-extends 32-bit addresses.
         self.program_counter as u32
     }
+
+    /// The instruction at the program counter as the stop found it, after
+    /// the kernel removed its breakpoints there.
+    pub fn instruction(&self) -> Option<u32> {
+        let report = &self.control_report;
+        if report.instruction_count < 4 {
+            return None;
+        }
+
+        let [b0, b1, b2, b3, ..] = report.instruction_stream;
+        Some(u32::from_be_bytes([b0, b1, b2, b3]))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,10 @@
+---
+source: openxbdm/kd/src/gdb/disposition.rs
+assertion_line: 343
+expression: out
+---
+breakpoint already removed: Handled
+program trap: Handled
+data address breakpoint: Handled
+trace interrupt: NotHandled
+access violation: NotHandled

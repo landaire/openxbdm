@@ -31,7 +31,7 @@ Status labels:
 | Boot-time replacement | `docs/re-notes/module-loading.md` | verified | Loader rule; `DEVKIT:\FlashEx\xbdm.xex` with a matching bounding path loads in place of flash XBDM |
 | Boot from the kd host | `docs/re-notes/kd.md`, `openxbdm/kd` | verified | With a kd host attached the kernel requests each module from the host before its own devices; `openxbdm-kd host --file` serves openxbdm without writing the disk |
 | Retail DashLaunch plugin | `openxbdm-server-xbox360` (`retail-dashlaunch`) | implemented | Port of tuxuser's kernel 17559 and DashLaunch 3.21 work; separate retail image, optional monitor state, SystemApp networking, and patched-memory executable writes |
-| Debugging over kdnet | `docs/re-notes/kd.md`, `openxbdm/kd` (`gdbserver`) | verified | GDB and LLDB over the GDB remote protocol: every processor as a thread through processor switch (0x3150), breakpoints, software step, stop at an image load, debug output and module loads on the debugger console |
+| Debugging over kdnet | `docs/re-notes/kd.md`, `openxbdm/kd` (`gdbserver`) | verified | GDB and LLDB over the GDB remote protocol: every processor as a thread through processor switch (0x3150), breakpoints, one data watchpoint (DABR through control space 0x3138), software step with branch emulation, stop at an image load, debug output and module loads on the debugger console |
 | Differential testing | `xeedee parity record`, `xeedee parity compare` | verified | Stock and openxbdm replies to `parity/hardware-commands.txt` |
 
 Per-command, export, and control code coverage, remaining gaps, and

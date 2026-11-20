@@ -1,0 +1,22 @@
+---
+source: openxbdm/kd/src/step.rs
+assertion_line: 297
+expression: out
+---
+b +0x10: next 0x80000010, lr None, ctr None
+bl KfRaiseIrql: next 0x8009aa78, lr Some(800996d0), ctr None
+ba 0x100: next 0x00000100, lr None, ctr None
+beq cr6, +8 taken: next 0x80000008, lr None, ctr None
+beq cr6, +8 not taken: next 0x80000004, lr None, ctr None
+bne cr6, +8 taken: next 0x80000008, lr None, ctr None
+blr: next 0x8009ce8c, lr None, ctr None
+bnelr not taken: next 0x80000004, lr None, ctr None
+beqlr cr6 taken: next 0x80001000, lr None, ctr None
+bctrl: next 0x80010000, lr Some(80000004), ctr None
+bdnz -8 taken: next 0x80000018, lr None, ctr Some(1)
+bdnz -8 not taken: next 0x80000024, lr None, ctr Some(0)
+bdnz -8 with CTR 0: next 0x80000018, lr None, ctr Some(ffffffffffffffff)
+bdnz -8 mode dependent: not applied
+bdz -8 taken: next 0x8000001c, lr None, ctr Some(0)
+bcctr decrementing CTR: not applied
+mflr r12: not applied

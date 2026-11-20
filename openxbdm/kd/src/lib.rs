@@ -1,6 +1,7 @@
 //! Kernel debugger client for the Xbox 360 kdnet transport, with a GDB
 //! remote serial protocol server.
 
+mod access;
 pub mod client;
 pub mod commands;
 pub mod connection;

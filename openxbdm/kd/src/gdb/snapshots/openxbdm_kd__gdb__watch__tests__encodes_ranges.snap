@@ -1,0 +1,14 @@
+---
+source: openxbdm/kd/src/gdb/watch.rs
+assertion_line: 132
+expression: out
+---
+0x80230ee4 4 Write: 0x80230ee6
+0xffffffff80230ee4 4 Write: 0x80230ee6
+0x80230ee0 8 Read: 0x80230ee5
+0x80230ee7 1 ReadWrite: 0x80230ee7
+0x80230ee6 4 Write: rejected
+0x80230ee0 16 Write: rejected
+0x80230ee0 0 Write: rejected
+0x180230ee0 4 Write: rejected
+0xffffffff00230ee0 4 Write: rejected

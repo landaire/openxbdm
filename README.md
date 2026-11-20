@@ -100,9 +100,10 @@ Load the title's ELF before you connect so the debugger has its symbols and sour
 Without a symbol file, start GDB with `-ex 'set endian big'`.
 
 - Registers, memory, software breakpoints, single step, `next`, `finish`, interrupt and detach are supported.
-- A step runs every processor, as the kernel resumes them all, so another thread can pass a breakpoint the debugger lifted for the step.
-- Detaching removes breakpoints and resumes the console.
-- Do not set breakpoints in the kernel debugger's own code paths, such as the kd poll path at `0x801b4990`.
+- One hardware watchpoint (`watch`, `rwatch` or `awatch`) is supported. It must lie within one aligned 8-byte doubleword, such as `watch -l *(unsigned int *)0x80230ee4`.
+- A step or continue runs every processor, as the kernel resumes them all. Use `set scheduler-locking step` so that `next` follows one processor. Other processors then pass the debugger's breakpoints without stopping. Without it, another thread can pass a breakpoint the debugger lifted to step a thread over it.
+- Detaching removes breakpoints and the watchpoint and resumes the console.
+- Breakpoints and steps inside code that the kernel debugger itself runs, such as DPC queueing (`KeInsertQueueDpc`), IRQL changes (`KfRaiseIrql` at `0x8009aa78`) and the network transport, re-enter the debugger and hang the console. The kd poll path at `0x801b4990` is one such place. `next` over a call to such code is safe.
 - Single step through MSR.SE stops the console with bug check 0x2b.
 - LLDB releases (21 and earlier) have three defects with 32-bit PowerPC titles: they cannot unwind out of a function that saves no registers, they show values held in several registers with their bytes reversed, and with `--registers 64` they cannot unwind 32-bit frames. GDB has none of them. An LLDB with fixes for all three works with both register widths.
 

@@ -226,6 +226,45 @@ result is 2.
 There is no trace support: setting MSR[SE] in the context leads to bug check
 0x2b from the trace handler (0x8009c7fc). The host steps by inserting
 breakpoints at the successors of the current instruction and continuing.
+A branch is not run: the host writes its effect on IAR, LR and CTR to the
+context instead.
+
+A continue resumes every processor, so other processors run into step
+breakpoints too, including inside the freeze routine (0x801b44c8), which
+calls KfRaiseIrql. On hardware (16547), a step of `bl KfRaiseIrql` with a
+breakpoint at its entry (0x8009aa78) stopped the console for good (no
+beacon, no XBDM). The cause inside the kernel was not traced.
+
+## Data address breakpoint
+
+Each processor's state block (0x80227680 + n*0xa60) holds the data address
+breakpoint register (SPR 1013) at +0xa40. A processor entering the debugger
+with a trap frame saves the register there and clears it (0x801b4470, from
+0x801b9ee8 and from the freeze routine 0x801b44c8); leaving, it loads it
+back (0x801b44b8). A control-space write (0x3138) with the processor in the
+header and offset 0xa40 therefore sets the register that processor runs
+with after the continue; the serving processor need not be that one. A
+processor frozen without a trap frame (the IPI wait loops pass none to the
+freeze routine) neither saves nor loads it, and its register keeps the value
+from before. An interrupted processor has a trap frame.
+
+A processor without a trap frame refuses the processor switch: the freeze
+routine returns to the processor that reported the stop, which sends its
+state change again. `gdbserver` switches to each processor before it writes
+the value. An accepted switch shows that the same call of the freeze routine
+loads the value when the processor leaves. After a refused one `gdbserver`
+continues, breaks in and tries again, 16 times at most.
+
+The handler (0x8009c7e4) reports a match as 0x80000004 with two parameters:
+0 and the low word of the data address. The trace interrupt reports the
+same code with one parameter. The match is taken before the access, so a
+processor continued at the instruction with the register set matches again.
+
+Verified on hardware (16547): the value 0x80230ee6 (address 0x80230ee0, BT,
+DW) written for every processor stops `UpdateTime` at its
+`std r7, 0(r6)` (0x8009cec8) with data address 0x80230ee0; the register
+matches the whole doubleword. 0x80230ef5 (DR) stops the `lwz` of the tick
+count at 0x8009ce9c.
 
 ## Debug I/O (type 3)
 

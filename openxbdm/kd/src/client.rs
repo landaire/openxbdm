@@ -10,6 +10,7 @@ use openxbdm_kd_core::context::Context;
 use openxbdm_kd_core::context::context_chunks;
 use openxbdm_kd_core::manipulate::BreakpointHandle;
 use openxbdm_kd_core::manipulate::ContinueDisposition;
+use openxbdm_kd_core::manipulate::ControlSpaceOffset;
 use openxbdm_kd_core::manipulate::Processor;
 use openxbdm_kd_core::manipulate::Request;
 use openxbdm_kd_core::manipulate::Version;
@@ -612,5 +613,24 @@ where
         let reply = self.request(Request::RestoreBreakpoint { handle }, &[])?;
 
         ops::check_status(&reply.reply())
+    }
+
+    /// Writes a big-endian word into the debugger state of `processor`,
+    /// which need not be the processor serving requests.
+    pub fn write_control_word(
+        &mut self,
+        processor: Processor,
+        offset: ControlSpaceOffset,
+        value: u32,
+    ) -> Result<(), KdError> {
+        let bytes = value.to_be_bytes();
+        let request = Request::WriteControlSpace {
+            offset,
+            length: bytes.len() as u32,
+        };
+        let reply = self.request_on(processor, request, &bytes)?;
+        ops::check_status(&reply.reply())?;
+
+        ops::check_write_memory(&reply, bytes.len())
     }
 }

@@ -270,7 +270,7 @@ fn begin_rearm_step(
         context.lr(),
         context.ctr() as u32,
     );
-    let step::StepPlan::Run { .. } = plan else {
+    let step::StepPlan::Run(_) = plan else {
         return Err(Report::new(CliError::TraceOriginalTrap {
             address: point.address,
         }));

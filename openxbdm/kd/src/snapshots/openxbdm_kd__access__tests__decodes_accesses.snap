@@ -1,0 +1,48 @@
+---
+source: openxbdm/kd/src/access.rs
+assertion_line: 270
+expression: out
+---
+f8e60ee0 std r7,3808(r6): 0x80230ee0 8
+e8e60ee0 ld r7,3808(r6): 0x80230ee0 8
+e8e60ee2 lwa r7,3808(r6): 0x80230ee0 4
+90830004 stw r4,4(r3): 0x80230ee4 4
+8883ffff lbz r4,-1(r3): 0x80230edf 1
+b0830006 sth r4,6(r3): 0x80230ee6 2
+d8030008 stfd f0,8(r3): 0x80230ee8 8
+bfc30000 stmw r30,0(r3): 0x80230ee0 8
+7ca3212e stwx r5,r3,r4: 0x80230ef0 4
+7ca0212e stwx r5,0,r4: 0x00000010 4
+7ca3212d stwcx. r5,r3,r4: 0x80230ef0 4
+7ca321ad stdcx. r5,r3,r4: 0x80230ef0 8
+7c0321ce stvx v0,r3,r4: 0x80230ef0 16
+7c03218e stvewx v0,r3,r4: 0x80230ef0 4
+7ca3252a stswx r5,r3,r4: 0x80230ef0 7
+7ca345aa stswi r5,r3,8: 0x80230ee0 8
+7c0327ec dcbz r3,r4: no decoded access
+7ca32428 ldbrx r5,r3,r4: 0x80230ef0 8
+7ca32528 stdbrx r5,r3,r4: 0x80230ef0 8
+7c03240e lvlx v0,r3,r4: 0x80230ef0 16
+7c03250e stvlx v0,r3,r4: 0x80230ef0 16
+7c03244e lvrx v0,r3,r4 at a quadword boundary: no decoded access
+7c03464e lvrxl v0,r3,r8: 0x80230ee0 6
+7c03470e stvlxl v0,r3,r8: 0x80230ee6 10
+7c03474e stvrxl v0,r3,r8: 0x80230ee0 6
+10032003 lvsl128 v0,r3,r4: no decoded access
+10032043 lvsr128 v0,r3,r4: no decoded access
+10034083 lvewx128 v0,r3,r8: 0x80230ee4 4
+108340cf lvx128 v100,r3,r8: 0x80230ee0 16
+10034183 stvewx128 v0,r3,r8: 0x80230ee4 4
+100341c3 stvx128 v0,r3,r8: 0x80230ee0 16
+100342c3 lvxl128 v0,r3,r8: 0x80230ee0 16
+100343c3 stvxl128 v0,r3,r8: 0x80230ee0 16
+10034403 lvlx128 v0,r3,r8: 0x80230ee6 10
+10034443 lvrx128 v0,r3,r8: 0x80230ee0 6
+10034503 stvlx128 v0,r3,r8: 0x80230ee6 10
+10034543 stvrx128 v0,r3,r8: 0x80230ee0 6
+10034603 lvlxl128 v0,r3,r8: 0x80230ee6 10
+10034643 lvrxl128 v0,r3,r8: 0x80230ee0 6
+10034703 stvlxl128 v0,r3,r8: 0x80230ee6 10
+10034743 stvrxl128 v0,r3,r8: 0x80230ee0 6
+13e0254f stvrx128 v127,0,r4 at a quadword boundary: no decoded access
+38630004 addi r3,r3,4: no decoded access

@@ -15,6 +15,7 @@ use openxbdm_kd_core::file_io::MAX_READ_LEN;
 use openxbdm_kd_core::file_io::OpenRequest;
 use openxbdm_kd_core::file_io::OpenedFile;
 use openxbdm_kd_core::manipulate::ContinueDisposition;
+use openxbdm_kd_core::manipulate::ControlSpaceOffset;
 use openxbdm_kd_core::manipulate::Processor;
 use openxbdm_kd_core::manipulate::Request;
 use openxbdm_kd_core::message::Message;
@@ -164,6 +165,10 @@ fn request_encodings() {
         },
         Request::WriteBreakpoint {
             address: 0x801b_4990,
+        },
+        Request::WriteControlSpace {
+            offset: ControlSpaceOffset::DABR,
+            length: 4,
         },
         Request::Continue {
             disposition: ContinueDisposition::Handled,

@@ -1,0 +1,22 @@
+---
+source: openxbdm/kd/src/gdb/disposition.rs
+assertion_line: 428
+expression: out
+---
+debugger breakpoint: report Breakpoint
+debugger breakpoint, processor left stopped: step over to [80091004], data address breakpoint suppressed: false
+step successor reached by the stepping processor: report StepDone
+step successor reached by another processor: hold at the breakpoint
+step successor with a debugger breakpoint, processor left stopped: hold at the breakpoint
+step-over successor at a branch: branch to 0x80092000, lr None, ctr None
+step successor during an interrupt request: report SIGINT - Interrupt
+trap already removed: resume
+program trap: report SIGTRAP - Trace/breakpoint trap
+program trap during an interrupt request: report SIGINT - Interrupt
+watchpoint, access overlapping the watched bytes: report Write watchpoint at 0x80230ee4
+watchpoint, access beside the watched bytes: step over to [80091004], data address breakpoint suppressed: true
+watchpoint, access not decoded: report Write watchpoint at 0x80230ee0
+watchpoint, processor left stopped: step over to [80091004], data address breakpoint suppressed: true
+data breakpoint without a watchpoint: step over to [80091004], data address breakpoint suppressed: true
+trace interrupt: report SIGTRAP - Trace/breakpoint trap
+access violation: report SIGSEGV - Segmentation fault

@@ -368,6 +368,48 @@ mod tests {
     }
 
     #[test]
+    fn steps_hypervisor_image_addresses() {
+        // The kernel reports HV PCs and LR as the low word, which is the HV
+        // image offset; CTR keeps the segment bits above it.
+        let registers = |lr, ctr| BranchRegisters { lr, ctr, cr: 0 };
+        let branch = |next, lr, ctr| StepAction::Branch(BranchEffect { next, lr, ctr });
+
+        // bla 0x204 from segment 3
+        assert_eq!(
+            action(0x30c54, 0x4800_0207, registers(0, 0)),
+            branch(0x204, Some(0x30c58), None)
+        );
+        // bctr after the segment 3 far jump
+        assert_eq!(
+            action(0x30c80, 0x4e80_0420, registers(0, 0x6_0003_0d08)),
+            branch(0x30d08, None, None)
+        );
+        assert_eq!(
+            plan(0x30c80, 0x4e80_0420, 0, 0x6_0003_0d08_u64 as u32).successors(),
+            &[0x30d08]
+        );
+        // blr
+        assert_eq!(
+            action(0x204, 0x4e80_0020, registers(0x2e350, 0)),
+            branch(0x2e350, None, None)
+        );
+        // bl 0x1b0 inside segment 0
+        assert_eq!(
+            action(0xb204, 0x4bff_4fad, registers(0, 0)),
+            branch(0x1b0, Some(0xb208), None)
+        );
+        // bdnz -8 taken and not taken
+        assert_eq!(
+            action(0x30d20, 0x4200_fff8, registers(0, 2)),
+            branch(0x30d18, None, Some(1))
+        );
+        assert_eq!(
+            action(0x30d20, 0x4200_fff8, registers(0, 1)),
+            branch(0x30d24, None, Some(0))
+        );
+    }
+
+    #[test]
     fn decodes_successors() {
         // b +0x10
         assert_eq!(

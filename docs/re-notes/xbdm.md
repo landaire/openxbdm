@@ -2,6 +2,19 @@
 
 Stock XBDM 2.0.21256.0 (`xbdm.xex`, base `0x91f00000`).
 
+## Recovery package versus monitor version
+
+The 21256.18 recovery contains two versions of `XBOXFLASH/xbdm.xex`. The versions below are from each file's XEX execution info.
+
+| Recovery / directory | Monitor version | SHA-256 |
+| --- | --- | --- |
+| 21256.3 `NB.0000`, `NB.16547`; 21256.18 `NB.0000` | 2.0.21256.0 | `36d0cd5e14ddbbcd070ace19c725ff9f2a2c96344c55161da7acac62bee348bd` |
+| 21256.18 `NB.17489` | 2.0.17489.0 | `e076e290aad5fbda5c586aa00f499a2597a3384d04a19070879f7ba2d501a33e` |
+
+In `NB.17489`, `systeminfo` (`0x91f4cce0`) reports `XDK=2.0.17489.0`. Its collector at `0x91f4c858` loads build `0x4451` at `0x91f4c86c`. `BaseKrnl` and `Krnl` still come from the running kernel. The continuation at `0x91f4ca78` uses the same platform and system selectors as [the 21256.0 monitor](commands/group7.md#systeminfo), including `Ridgeway` at system nibble 8 and `Unknown` at 7.
+
+`consoletype` moves to `0x91f4cf80` but still reports `devkit` or `testkit` from the Boolean at `0x91f9f680`. The `reviewerkit` string is not a third reachable result. The two startup stores that set test-kit state remain at `0x91f3272c` and `0x91f32a30` (see [consoletype](commands/group2.md#consoletype)).
+
 ## Protocol
 
 The monitor listens on TCP port 730 and answers name discovery on UDP port

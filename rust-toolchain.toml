@@ -4,6 +4,6 @@
 # (//:rust-toolchain-test). The Xbox 360 standard library overlay is
 # specific to that release.
 [toolchain]
-channel = "1.98.0"
+channel = "1.100.0"
 components = ["clippy", "rustfmt", "rust-src", "rust-analyzer"]
 profile = "minimal"

@@ -437,8 +437,8 @@ fn deliver_direct(
 fn expire_title_stops(state: &mut ServerState, backend: &mut dyn AnyBackend) {
     let now = backend.tick_milliseconds();
 
-    for index in 0..MAX_PENDING {
-        let Some(entry) = state.debugger.events.pending[index] else {
+    for slot in &mut state.debugger.events.pending {
+        let Some(entry) = *slot else {
             continue;
         };
 
@@ -454,7 +454,7 @@ fn expire_title_stops(state: &mut ServerState, backend: &mut dyn AnyBackend) {
             continue;
         }
 
-        state.debugger.events.pending[index] = None;
+        *slot = None;
         backend.complete_event(entry.thread, Disposition::default());
     }
 }

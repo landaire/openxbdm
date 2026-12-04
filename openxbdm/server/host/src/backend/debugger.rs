@@ -259,8 +259,8 @@ impl MockThread {
         };
         frame.gpr[1] = 0x7006_f000;
 
-        for register in 14..32 {
-            frame.gpr[register] = 0x1400 + register as u64;
+        for (register, value) in frame.gpr.iter_mut().enumerate().skip(14) {
+            *value = 0x1400 + register as u64;
         }
 
         Self {

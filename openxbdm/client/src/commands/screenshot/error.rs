@@ -6,6 +6,8 @@ use crate::commands::screenshot::PixelFormat;
 pub enum DecodeError {
     #[error("no RGBA conversion for pixel format {format:?}")]
     UnsupportedFormat { format: PixelFormat },
-    #[error("body of {length:#x} bytes does not hold every tile of the displayed rectangle")]
+    #[error("no RGB conversion for color space {colorspace:#x}")]
+    UnsupportedColorSpace { colorspace: u32 },
+    #[error("body of {length:#x} bytes does not hold the displayed rectangle")]
     BodyTooShort { length: usize },
 }

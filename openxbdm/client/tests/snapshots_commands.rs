@@ -39,6 +39,7 @@ use openxbdm_client::commands::PerfCounterList;
 use openxbdm_client::commands::PixelFormat;
 use openxbdm_client::commands::QueryControllerQueue;
 use openxbdm_client::commands::QueryPerfCounter;
+use openxbdm_client::commands::Screenshot;
 use openxbdm_client::commands::SetMem;
 use openxbdm_client::commands::SysTime;
 use openxbdm_client::commands::ThreadId;
@@ -53,6 +54,7 @@ use openxbdm_client::commands::XbeInfo;
 use openxbdm_client::commands::pix::CaptureSession;
 #[cfg(feature = "capture")]
 use openxbdm_client::commands::pix::Notification;
+use openxbdm_client::commands::screenshot::DecodeError;
 use openxbdm_client::transport::CaptureLog;
 use openxbdm_client::transport::MockTransport;
 
@@ -247,11 +249,247 @@ fn screenshot_streams_metadata_and_framebuffer() {
     assert_eq!(shot.metadata.pitch, 0x10);
     assert_eq!(shot.metadata.width, 4);
     assert_eq!(shot.metadata.height, 2);
-    assert_eq!(shot.metadata.format, PixelFormat::LeX8R8G8B8);
+    assert_eq!(shot.metadata.format, PixelFormat::A8R8G8B8);
     assert_eq!(shot.metadata.framebuffer_size, 0x20);
     assert_eq!(shot.data.len(), 0x20);
     assert_eq!(&shot.data[..4], &[0x10, 0x20, 0x30, 0xFF]);
     assert_eq!(&shot.data[28..], &[0x17, 0x27, 0x37, 0xFF]);
+}
+
+/// Replay a `screenshot` reply.
+fn replay_screenshot(header: &str, body: Vec<u8>) -> Screenshot {
+    let mock = MockTransport::from_server_script([
+        b"201- connected\r\n".to_vec(),
+        format!("203- binary response follows\r\n{header}\r\n").into_bytes(),
+        body,
+    ]);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async move {
+        let mut client = Client::new(mock).read_banner().await.unwrap();
+        client.screenshot().await.unwrap()
+    })
+}
+
+/// Replay a `screenshot` reply and decode it to RGBA pixels.
+fn decode_screenshot(header: &str, body: Vec<u8>) -> Vec<[u8; 4]> {
+    let shot = replay_screenshot(header, body);
+
+    shot.to_rgba8().unwrap().as_chunks::<4>().0.to_vec()
+}
+
+/// Decode a one-tile reply whose first row starts with `words`. The first
+/// four pixels of a tile are its first four little-endian words.
+fn decode_tile_row(format: u32, colorspace: u32, words: &[u32]) -> Vec<[u8; 4]> {
+    assert!(words.len() <= 4);
+    let mut body = vec![0u8; 0x1000];
+    for (pixel, word) in body.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *pixel = word.to_le_bytes();
+    }
+    let width = words.len();
+    let header = format!(
+        "pitch=0x00000080 width=0x{width:08x} height=0x00000001 format=0x{format:08x} \
+         offsetx=0x00000000 offsety=0x00000000, framebuffersize=0x00001000 \
+         sw=0x{width:08x} sh=0x00000001 colorspace=0x{colorspace:x}"
+    );
+
+    decode_screenshot(&header, body)
+}
+
+#[test]
+fn screenshot_decodes_a8r8g8b8() {
+    let pixels = decode_tile_row(
+        0x9828_0186,
+        0,
+        &[0xFFFF_0000, 0x0000_FF00, 0x0000_00FF, 0x8040_2010],
+    );
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            255,
+            0,
+            0,
+            255,
+        ],
+        [
+            0,
+            255,
+            0,
+            255,
+        ],
+        [
+            0,
+            0,
+            255,
+            255,
+        ],
+        [
+            64,
+            32,
+            16,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_decodes_a2r10g10b10() {
+    // Alpha in bits 30-31, red 20-29, green 10-19, blue 0-9.
+    let pixels = decode_tile_row(
+        0x9828_01B6,
+        0,
+        &[0xFFF0_0000, 0x000F_FC00, 0x0000_03FF, 0x6004_0080],
+    );
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            255,
+            0,
+            0,
+            255,
+        ],
+        [
+            0,
+            255,
+            0,
+            255,
+        ],
+        [
+            0,
+            0,
+            255,
+            255,
+        ],
+        [
+            128,
+            64,
+            32,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_decodes_x2r10g10b10() {
+    let pixels = decode_tile_row(0x2828_01B6, 0, &[0x0010_0401, 0x3FFF_FFFF]);
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            0,
+            0,
+            0,
+            255,
+        ],
+        [
+            255,
+            255,
+            255,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_decodes_linear_rows_at_pitch() {
+    // Two rows of two pixels, 12 bytes apart.
+    let words: [u32; 6] = [
+        0x00FF_0000,
+        0x0000_FF00,
+        0xDEAD_BEEF,
+        0x0000_00FF,
+        0x0080_8080,
+        0xDEAD_BEEF,
+    ];
+    let body = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let header = "pitch=0x0000000c width=0x00000002 height=0x00000002 format=0x18280086 \
+                  offsetx=0x00000000 offsety=0x00000000, framebuffersize=0x00000018 \
+                  sw=0x00000002 sh=0x00000002 colorspace=0x0";
+    let pixels = decode_screenshot(header, body);
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            255,
+            0,
+            0,
+            255,
+        ],
+        [
+            0,
+            255,
+            0,
+            255,
+        ],
+        [
+            0,
+            0,
+            255,
+            255,
+        ],
+        [
+            128,
+            128,
+            128,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_converts_ycbcr601() {
+    // Cr in the red field, Y in green, Cb in blue: white, then Y=16 with
+    // Cr=240.
+    let pixels = decode_tile_row(0x9828_0186, 1, &[0x0080_EB80, 0x00F0_1080]);
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            255,
+            255,
+            255,
+            255,
+        ],
+        [
+            178,
+            0,
+            0,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_converts_ycbcr709_10bit() {
+    // Y=940, Cb=Cr=512: studio white, which converts to 1020 of 1023.
+    let pixels = decode_tile_row(0x9828_01B6, 2, &[(512 << 20) | (940 << 10) | 512]);
+    insta::assert_debug_snapshot!(pixels, @r###"
+    [
+        [
+            254,
+            254,
+            254,
+            255,
+        ],
+    ]
+    "###);
+}
+
+#[test]
+fn screenshot_rejects_unknown_colorspace() {
+    let header = "pitch=0x00000080 width=0x00000001 height=0x00000001 format=0x98280186 \
+                  offsetx=0x00000000 offsety=0x00000000, framebuffersize=0x00001000 \
+                  sw=0x00000001 sh=0x00000001 colorspace=0x3";
+    let shot = replay_screenshot(header, vec![0u8; 0x1000]);
+    assert_eq!(
+        shot.to_rgba8(),
+        Err(DecodeError::UnsupportedColorSpace { colorspace: 3 })
+    );
 }
 
 #[test]

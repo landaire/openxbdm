@@ -15,10 +15,9 @@
 //! inside the first tile, and each tile row holds
 //! `ceil((offsetx + width) / 32)` tiles.
 //!
-//! Format variants we explicitly recognise are documented in
-//! [`PixelFormat`]; everything else is surfaced as
-//! `PixelFormat::Unknown(u32)` so callers can still access the raw bytes
-//! and decide how to interpret them.
+//! `format` is a `D3DFORMAT` value and `colorspace` a `D3DCOLORSPACE`
+//! value; see [`PixelFormat`] and [`ColorSpace`]. Each pixel is a
+//! little-endian 32-bit word.
 
 mod error;
 
@@ -48,8 +47,7 @@ pub struct ScreenshotMetadata {
     pub width: u32,
     /// Displayed height in pixels.
     pub height: u32,
-    /// Raw XBDM format enum. High bit `0x80000000` is an internal marker
-    /// we preserve so round-trips are faithful.
+    /// Front buffer surface format.
     pub format: PixelFormat,
 
     /// Column of the first displayed pixel inside the first tile.
@@ -63,49 +61,193 @@ pub struct ScreenshotMetadata {
     pub shown_width: u32,
     /// "Shown" height reported separately from tile-aligned height.
     pub shown_height: u32,
-    /// Colorspace index; almost always 0 in practice.
-    pub colorspace: u32,
+    /// Front buffer color space.
+    pub colorspace: ColorSpace,
 }
 
-/// Typed surface pixel format. We recognise the handful of shapes XBDM
-/// emits on retail/devkit hardware; everything else is preserved raw.
+/// Front buffer surface format: the `D3DFORMAT` value the monitor
+/// reports, with the `0x80000000` the monitor sets on it stripped.
+///
+/// The stock monitor reports [`Self::A8R8G8B8`], or [`Self::A2R10G10B10`]
+/// when the display controller scans out a 10-bit surface. The other
+/// variants are the remaining formats the SDK's `DmScreenShot` accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelFormat {
-    /// `0x98280186` / `0x18280186`: little-endian `X8R8G8B8`, meaning
-    /// memory layout is `B G R X` per pixel. Typical for HDMI scanout.
-    LeX8R8G8B8,
-    /// `0x982801B6` / `0x182801B6`: gamma-corrected sibling of the
-    /// format above. Same memory layout, different colorspace.
-    LeX8R8G8B8Gamma,
-    /// Any other value we haven't explicitly modelled.
+    /// `D3DFMT_A8R8G8B8`, `0x18280186`.
+    A8R8G8B8,
+    /// `D3DFMT_LIN_A8R8G8B8`, `0x18280086`.
+    LinA8R8G8B8,
+    /// `D3DFMT_X8R8G8B8`, `0x28280186`.
+    X8R8G8B8,
+    /// `D3DFMT_LIN_X8R8G8B8`, `0x28280086`.
+    LinX8R8G8B8,
+    /// `D3DFMT_A2R10G10B10`, `0x182801B6`.
+    A2R10G10B10,
+    /// `D3DFMT_X2R10G10B10`, `0x282801B6`.
+    X2R10G10B10,
     Unknown(u32),
 }
 
 impl PixelFormat {
     fn from_u32(raw: u32) -> Self {
-        // XBDM ORs 0x80000000 with the base format as a "ready" marker.
-        let base = raw & 0x7FFF_FFFF;
-
-        match base {
-            0x1828_0186 => Self::LeX8R8G8B8,
-            0x1828_01B6 => Self::LeX8R8G8B8Gamma,
-            _ => Self::Unknown(base),
+        match raw & 0x7FFF_FFFF {
+            0x1828_0186 => Self::A8R8G8B8,
+            0x1828_0086 => Self::LinA8R8G8B8,
+            0x2828_0186 => Self::X8R8G8B8,
+            0x2828_0086 => Self::LinX8R8G8B8,
+            0x1828_01B6 => Self::A2R10G10B10,
+            0x2828_01B6 => Self::X2R10G10B10,
+            base => Self::Unknown(base),
         }
     }
 
-    /// Raw 32-bit value the kernel reported, high bit stripped.
+    /// `D3DFORMAT` value, high bit stripped.
     pub fn raw(self) -> u32 {
         match self {
-            Self::LeX8R8G8B8 => 0x1828_0186,
-            Self::LeX8R8G8B8Gamma => 0x1828_01B6,
+            Self::A8R8G8B8 => 0x1828_0186,
+            Self::LinA8R8G8B8 => 0x1828_0086,
+            Self::X8R8G8B8 => 0x2828_0186,
+            Self::LinX8R8G8B8 => 0x2828_0086,
+            Self::A2R10G10B10 => 0x1828_01B6,
+            Self::X2R10G10B10 => 0x2828_01B6,
             Self::Unknown(raw) => raw,
         }
     }
 
-    /// Whether the format is a known linear 32-bit XRGB layout we can
-    /// convert to an RGB / RGBA image without further de-tiling.
-    pub fn is_linear_xrgb8888(self) -> bool {
-        matches!(self, Self::LeX8R8G8B8 | Self::LeX8R8G8B8Gamma)
+    /// Memory layout of the body, or `None` for an unknown format.
+    pub fn layout(self) -> Option<SurfaceLayout> {
+        let (depth, tiling) = match self {
+            Self::A8R8G8B8 | Self::X8R8G8B8 => (ChannelDepth::Bits8, Tiling::Tiled),
+            Self::LinA8R8G8B8 | Self::LinX8R8G8B8 => (ChannelDepth::Bits8, Tiling::Linear),
+            Self::A2R10G10B10 | Self::X2R10G10B10 => (ChannelDepth::Bits10, Tiling::Tiled),
+            Self::Unknown(_) => return None,
+        };
+
+        Some(SurfaceLayout { depth, tiling })
+    }
+}
+
+/// Width of the red, green, and blue fields of a pixel word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelDepth {
+    /// Red in bits 16-23, green in 8-15, blue in 0-7.
+    Bits8,
+    /// Red in bits 20-29, green in 10-19, blue in 0-9.
+    Bits10,
+}
+
+impl ChannelDepth {
+    fn max(self) -> u32 {
+        match self {
+            Self::Bits8 => 0xFF,
+            Self::Bits10 => 0x3FF,
+        }
+    }
+
+    fn shift(self) -> u32 {
+        match self {
+            Self::Bits8 => 8,
+            Self::Bits10 => 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tiling {
+    /// 4 KiB tiles of 32x32 pixels; see [`detile_32bpp`].
+    Tiled,
+    /// Rows of `pitch` bytes from the start of the body.
+    Linear,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceLayout {
+    pub depth: ChannelDepth,
+    pub tiling: Tiling,
+}
+
+/// Front buffer color space, a `D3DCOLORSPACE` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSpace {
+    Rgb,
+    /// Studio-range BT.601 YCbCr: Y in the green field, Cb in blue, Cr in
+    /// red.
+    YCbCr601,
+    /// Studio-range BT.709 YCbCr, fields as for [`Self::YCbCr601`].
+    YCbCr709,
+    Unknown(u32),
+}
+
+impl ColorSpace {
+    fn from_u32(raw: u32) -> Self {
+        match raw {
+            0 => Self::Rgb,
+            1 => Self::YCbCr601,
+            2 => Self::YCbCr709,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub fn raw(self) -> u32 {
+        match self {
+            Self::Rgb => 0,
+            Self::YCbCr601 => 1,
+            Self::YCbCr709 => 2,
+            Self::Unknown(raw) => raw,
+        }
+    }
+}
+
+/// YCbCr to RGB coefficients, in the precision `DmScreenShot` uses.
+struct YCbCrMatrix {
+    luma: f32,
+    cr_to_red: f32,
+    cr_to_green: f32,
+    cb_to_green: f32,
+    cb_to_blue: f32,
+}
+
+const LUMA_SCALE: f32 = 255.0 / 219.0;
+
+const BT601: YCbCrMatrix = YCbCrMatrix {
+    luma: LUMA_SCALE,
+    cr_to_red: 1.596_026_9,
+    cr_to_green: -0.812_967_9,
+    cb_to_green: -0.391_762_3,
+    cb_to_blue: 2.017_232_7,
+};
+
+const BT709: YCbCrMatrix = YCbCrMatrix {
+    luma: LUMA_SCALE,
+    cr_to_red: 1.792_741_5,
+    cr_to_green: -0.532_909_3,
+    cb_to_green: -0.213_248_5,
+    cb_to_blue: 2.112_401_7,
+};
+
+impl YCbCrMatrix {
+    /// Convert the red, green, and blue fields of a pixel, holding Cr, Y,
+    /// and Cb, to red, green, and blue at the same depth. 10-bit fields
+    /// are converted on the 8-bit scale and scaled back. Results are
+    /// clamped and truncated.
+    fn to_rgb(&self, [cr, y, cb]: [u32; 3], depth: ChannelDepth) -> [u32; 3] {
+        let unit = match depth {
+            ChannelDepth::Bits8 => 1.0,
+            ChannelDepth::Bits10 => 4.0,
+        };
+        let max = depth.max() as f32;
+        let field = |value: u32| value as f32 / unit;
+
+        let luma = (field(y) - 16.0) * self.luma;
+        let cb = field(cb) - 128.0;
+        let cr = field(cr) - 128.0;
+        let rgb = [
+            luma + cr * self.cr_to_red,
+            cr * self.cr_to_green + cb * self.cb_to_green + luma,
+            luma + cb * self.cb_to_blue,
+        ];
+
+        rgb.map(|value| (value * unit).clamp(0.0, max) as u32)
     }
 }
 
@@ -120,33 +262,55 @@ pub struct Screenshot {
 
 impl Screenshot {
     /// Decode the framebuffer into a linear `RGBA` byte buffer with
-    /// `stride == width * 4`, converting from the in-memory `B G R X` byte
-    /// order with opaque alpha.
+    /// `stride == width * 4`. 10-bit fields are rounded to 8 bits. The
+    /// surface alpha is not part of the displayed image, so alpha is
+    /// 0xFF.
     pub fn to_rgba8(&self) -> Result<Vec<u8>, DecodeError> {
         let metadata = &self.metadata;
-        if !metadata.format.is_linear_xrgb8888() {
-            return Err(DecodeError::UnsupportedFormat {
-                format: metadata.format,
-            });
-        }
+        let format = metadata.format;
+        let layout = format
+            .layout()
+            .ok_or(DecodeError::UnsupportedFormat { format })?;
+        let matrix = match metadata.colorspace {
+            ColorSpace::Rgb => None,
+            ColorSpace::YCbCr601 => Some(&BT601),
+            ColorSpace::YCbCr709 => Some(&BT709),
+            ColorSpace::Unknown(colorspace) => {
+                return Err(DecodeError::UnsupportedColorSpace { colorspace });
+            }
+        };
 
-        let linear = detile_32bpp(
-            &self.data,
-            metadata.width,
-            metadata.height,
-            metadata.offset_x,
-            metadata.offset_y,
-        )
+        let mut pixels = match layout.tiling {
+            Tiling::Tiled => detile_32bpp(
+                &self.data,
+                metadata.width,
+                metadata.height,
+                metadata.offset_x,
+                metadata.offset_y,
+            ),
+            Tiling::Linear => {
+                linearize_rows_32bpp(&self.data, metadata.width, metadata.height, metadata.pitch)
+            }
+        }
         .ok_or(DecodeError::BodyTooShort {
             length: self.data.len(),
         })?;
 
-        let mut rgba = Vec::with_capacity(linear.len());
-        for &[blue, green, red, _] in linear.as_chunks::<4>().0 {
-            rgba.extend_from_slice(&[red, green, blue, 0xFF]);
+        let depth = layout.depth;
+        let max = depth.max();
+        let shift = depth.shift();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let word = u32::from_le_bytes(*pixel);
+            let fields = [word >> (2 * shift), word >> shift, word].map(|field| field & max);
+            let rgb = match matrix {
+                Some(matrix) => matrix.to_rgb(fields, depth),
+                None => fields,
+            };
+            let [red, green, blue] = rgb.map(|value| ((value * 0xFF + max / 2) / max) as u8);
+            *pixel = [red, green, blue, 0xFF];
         }
 
-        Ok(rgba)
+        Ok(pixels)
     }
 }
 
@@ -235,6 +399,30 @@ pub fn detile_32bpp(
     Some(out)
 }
 
+/// Copy `height` rows of `width` 4-byte pixels, `pitch` bytes apart, from
+/// the start of a linear body. `None` when the body does not hold every
+/// row.
+pub fn linearize_rows_32bpp(body: &[u8], width: u32, height: u32, pitch: u32) -> Option<Vec<u8>> {
+    const BPP_BYTES: usize = 4;
+
+    let row_bytes = (width as usize).checked_mul(BPP_BYTES)?;
+    let pitch = pitch as usize;
+    if let Some(last_row) = (height as usize).checked_sub(1) {
+        let end = last_row.checked_mul(pitch)?.checked_add(row_bytes)?;
+        if end > body.len() {
+            return None;
+        }
+    }
+
+    let mut out = Vec::with_capacity(row_bytes.checked_mul(height as usize)?);
+    for row in 0..height as usize {
+        let start = row * pitch;
+        out.extend_from_slice(&body[start..start + row_bytes]);
+    }
+
+    Some(out)
+}
+
 /// Byte offset of pixel `(x, y)` inside a 32-bpp tiled surface `width`
 /// pixels wide: the tile index times 4 KiB plus the position inside the
 /// tile.
@@ -286,7 +474,7 @@ pub fn parse_metadata_line(line: &str) -> Result<ScreenshotMetadata, ParseError>
         framebuffer_size,
         shown_width,
         shown_height,
-        colorspace,
+        colorspace: ColorSpace::from_u32(colorspace),
     })
 }
 
@@ -367,9 +555,9 @@ mod tests {
         assert_eq!(meta.pitch, 0xa00);
         assert_eq!(meta.width, 0x280);
         assert_eq!(meta.height, 0x1e0);
-        assert_eq!(meta.format, PixelFormat::LeX8R8G8B8);
+        assert_eq!(meta.format, PixelFormat::A8R8G8B8);
         assert_eq!(meta.framebuffer_size, 0x12c000);
-        assert!(meta.format.is_linear_xrgb8888());
+        assert_eq!(meta.colorspace, ColorSpace::Rgb);
     }
 
     #[test]

@@ -24,13 +24,14 @@ where
     let shot = client.screenshot().await?;
     let meta = shot.metadata;
     eprintln!(
-        "{} {}x{} pitch={} bytes={} format={:?}",
+        "{} {}x{} pitch={} bytes={} format={:?} colorspace={:?}",
         ok_tag("captured"),
         meta.width,
         meta.height,
         meta.pitch,
         meta.framebuffer_size,
-        meta.format
+        meta.format,
+        meta.colorspace
     );
 
     if raw {
@@ -41,7 +42,7 @@ where
 
         let sidecar = format!("{output}.meta");
         let meta_text = format!(
-            "pitch={}\nwidth={}\nheight={}\nformat={:?}\noffset_x={}\noffset_y={}\nframebuffer_size={}\nshown_width={}\nshown_height={}\npitch_hex={:#010x}\nformat_raw={:#010x}\n",
+            "pitch={}\nwidth={}\nheight={}\nformat={:?}\noffset_x={}\noffset_y={}\nframebuffer_size={}\nshown_width={}\nshown_height={}\ncolorspace={:?}\npitch_hex={:#010x}\nformat_raw={:#010x}\n",
             meta.pitch,
             meta.width,
             meta.height,
@@ -51,6 +52,7 @@ where
             meta.framebuffer_size,
             meta.shown_width,
             meta.shown_height,
+            meta.colorspace,
             meta.pitch,
             meta.format.raw()
         );

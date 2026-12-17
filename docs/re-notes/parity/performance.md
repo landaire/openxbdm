@@ -319,6 +319,19 @@ Gaps (Xbox):
   order with `ceil((offsetx + width) / 32)` tiles per row, starting at
   (`offsetx`, `offsety`) of the first tile
   (`commands::screenshot::detile_32bpp`; the FFI decoder uses it).
+- `screenshot` pixels follow the SDK's host `DmScreenShot` (xbdm.dll
+  2.0.21173): `format` is a `D3DFORMAT` with the high bit stripped, and
+  only `A8R8G8B8` (0x18280186), `X8R8G8B8` (0x28280186), their linear
+  forms (0x...0086, rows `pitch` bytes apart, offsets unused),
+  `A2R10G10B10` (0x182801b6) and `X2R10G10B10` (0x282801b6) are
+  accepted. Each pixel is a little-endian word: 8-bit red, green, blue
+  in bits 16-23, 8-15, 0-7; 10-bit in bits 20-29, 10-19, 0-9 (the
+  host writes DDS masks 0x3ff00000, 0x000ffc00, 0x000003ff, alpha
+  0xc0000000). A nonzero `colorspace` (`D3DCOLORSPACE`) converts studio
+  YCbCr held as Cr in red, Y in green, Cb in blue: 1 with BT.601, other
+  values with BT.709 coefficients, clamped and truncated; 10-bit fields
+  are converted on the 8-bit scale and multiplied by 4. The client
+  rejects color spaces above 2 instead of treating them as BT.709.
 - `pix/session.rs`: handler address and reply forms corrected.
 
 ## Nuances

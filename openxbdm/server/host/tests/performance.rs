@@ -210,6 +210,16 @@ fn screenshot_sends_the_header_then_whole_tiles() {
     assert_eq!(reads, expected);
     assert_eq!(session.command("dmversion").get(..4), Some("200-"));
 
+    // The client converts other color spaces; these pixels are RGB.
+    server
+        .host
+        .lock()
+        .backend
+        .performance
+        .display
+        .capture
+        .display
+        .colorspace = 0;
     let shot = run(async {
         let mut client = server.client().await;
         client.screenshot().await.unwrap()

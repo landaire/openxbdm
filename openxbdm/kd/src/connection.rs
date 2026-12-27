@@ -9,6 +9,7 @@ use rootcause::prelude::ResultExt;
 use crate::client::KdClient;
 use crate::error::CliError;
 use crate::print::print_notification;
+use crate::transport::DatagramTransport;
 use crate::transport::UdpTransport;
 
 /// Binds `local` and connects to `target`, or to the first target whose

@@ -53,6 +53,9 @@ pub fn print_notification(notification: Notification<'_>) {
         }
         // Beacons only confirm the kernel is alive.
         Notification::Beacon(_) => {}
+        Notification::TargetMoved(address) => {
+            println!("target restarted at {address}, new session")
+        }
     }
 }
 

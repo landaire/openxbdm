@@ -1,6 +1,7 @@
 //! I/O-free connection state. Handling a datagram yields an [`Outbox`]
 //! the caller transmits.
 
+use std::net::SocketAddr;
 use std::path::Path;
 
 use openxbdm_kd_core::debug_io;
@@ -54,6 +55,8 @@ pub enum Notification<'a> {
         bytes_served: u64,
     },
     Beacon(Beacon),
+    /// The next kernel runs at another address, and a session with it began.
+    TargetMoved(SocketAddr),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -109,6 +112,8 @@ pub(crate) struct Outbox {
 
 pub(crate) struct Link {
     pub(crate) session: Session,
+    /// The kernel announced its end and sent nothing new since.
+    pub(crate) ended: bool,
     pub(crate) stop: Option<StopReport>,
     pub(crate) synchronized: bool,
 
@@ -131,6 +136,7 @@ impl Link {
     pub(crate) fn new() -> Self {
         Self {
             session: Session::new(),
+            ended: false,
             stop: None,
             synchronized: false,
             notify: None,
@@ -169,6 +175,19 @@ impl Link {
         emit(&mut self.notify, notification);
     }
 
+    /// Begins a session with the next kernel, which runs at `address`. The
+    /// file mappings and the held image names stay.
+    pub(crate) fn begin_session(&mut self, address: SocketAddr) {
+        self.session = Session::new();
+        self.ended = false;
+        self.stop = None;
+        self.synchronized = false;
+        self.held_reports.clear();
+        self.files.close_all();
+
+        self.notify(Notification::TargetMoved(address));
+    }
+
     pub(crate) fn handle_datagram(
         &mut self,
         datagram: &[u8],
@@ -183,6 +202,9 @@ impl Link {
         };
 
         outbox.control = received.reply;
+        if matches!(received.event, Event::Data(_)) {
+            self.ended = false;
+        }
 
         match received.event {
             Event::Data(packet) => match Message::decode(&packet) {
@@ -278,6 +300,7 @@ impl Link {
             return Ok(Some(Incoming::Stopped));
         };
 
+        self.ended = symbols.is_kernel_end();
         let held = !symbols.unload && self.holds(change.path);
         let report = held.then(|| StopReport::from_state_change(&change));
 

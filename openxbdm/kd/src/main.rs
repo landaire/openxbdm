@@ -205,6 +205,9 @@ fn run(cli: Cli) -> Result<(), Report<CliError>> {
         } => {
             commands::check_host_files(&files)?;
             let mut client = connect(cli.target, cli.local, cli.no_timeout)?;
+            if cli.target.is_none() {
+                client.follow_target();
+            }
             commands::host(&mut client, files, stop_on_load, log_file)
         }
         Command::Reboot => {

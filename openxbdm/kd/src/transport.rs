@@ -16,11 +16,19 @@ pub const DEFAULT_PORT: u16 = 50000;
 
 /// Blocking datagram exchange with one target.
 pub trait DatagramTransport {
+    fn target(&self) -> SocketAddr;
+
+    fn set_target(&mut self, address: SocketAddr);
+
     fn send(&mut self, datagram: &[u8]) -> io::Result<()>;
 
-    /// Waits up to `timeout` for a datagram from the target. Returns the
-    /// datagram length, or `None` when the timeout elapsed.
-    fn recv(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<Option<usize>>;
+    /// Waits up to `timeout` for a datagram from any peer. Returns its length
+    /// and source, or `None` when the timeout elapsed.
+    fn recv(
+        &mut self,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<Option<(usize, SocketAddr)>>;
 }
 
 /// UDP transport bound to the host port from the kdnet settings.
@@ -72,33 +80,31 @@ impl UdpTransport {
             }
         }
     }
-
-    pub fn target(&self) -> SocketAddr {
-        self.target
-    }
 }
 
 impl DatagramTransport for UdpTransport {
+    fn target(&self) -> SocketAddr {
+        self.target
+    }
+
+    fn set_target(&mut self, address: SocketAddr) {
+        self.target = address;
+    }
+
     fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
         self.socket.send_to(datagram, self.target).map(|_| ())
     }
 
-    fn recv(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<Option<usize>> {
-        let deadline = Instant::now() + timeout;
-
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-
-            self.socket.set_read_timeout(Some(remaining))?;
-            match self.socket.recv_from(buffer) {
-                Ok((length, source)) if source == self.target => return Ok(Some(length)),
-                Ok((_, source)) => tracing::debug!(%source, "ignored datagram from another peer"),
-                Err(error) if is_timeout(&error) => return Ok(None),
-                Err(error) => return Err(error),
-            }
+    fn recv(
+        &mut self,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<Option<(usize, SocketAddr)>> {
+        self.socket.set_read_timeout(Some(timeout))?;
+        match self.socket.recv_from(buffer) {
+            Ok(received) => Ok(Some(received)),
+            Err(error) if is_timeout(&error) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 }

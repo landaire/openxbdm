@@ -114,3 +114,29 @@ rust_test(
         ":openxbdm_kd",
     ],
 )
+
+rust_test(
+    name = "restart-test",
+    srcs = glob(["Cargo.toml", "src/**", "tests/**"]),
+    crate = "restart",
+    crate_root = "tests/restart.rs",
+    edition = "2024",
+    env = ENV | {"INSTA_WORKSPACE_ROOT": "."},
+    features = [],
+    run_env = {
+        "CARGO_MANIFEST_DIR": "openxbdm/kd",
+    },
+    deps = [
+        "//openxbdm/kd/core:openxbdm_kd_core",
+        "//third-party/rust:clap",
+        "//third-party/rust:ctrlc",
+        "//third-party/rust:gdbstub",
+        "//third-party/rust:insta",
+        "//third-party/rust:jiff",
+        "//third-party/rust:rootcause",
+        "//third-party/rust:thiserror",
+        "//third-party/rust:tracing",
+        "//third-party/rust:tracing-subscriber",
+        ":openxbdm_kd",
+    ],
+)

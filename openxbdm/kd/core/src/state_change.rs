@@ -70,6 +70,14 @@ pub struct LoadSymbols {
     pub unload: bool,
 }
 
+impl LoadSymbols {
+    /// The kernel sends an unload of image base -1 and size 0 as its last
+    /// message before a reboot or a shadow boot.
+    pub fn is_kernel_end(&self) -> bool {
+        self.unload && self.base == u64::MAX && self.size_of_image == 0
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum StateBody {
     Exception {
@@ -186,6 +194,12 @@ impl<'a> StateChange<'a> {
             },
             path,
         })
+    }
+
+    /// The load of the kernel image, the first message of every kernel.
+    pub fn is_kernel_load(&self) -> bool {
+        matches!(self.body, StateBody::LoadSymbols(symbols) if !symbols.unload)
+            && self.path.eq_ignore_ascii_case(b"xboxkrnl.exe")
     }
 
     pub fn exception(&self) -> Option<(&ExceptionRecord, bool)> {

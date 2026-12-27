@@ -325,6 +325,7 @@ fn console_line(notification: &Notification<'_>) -> Option<ConsoleText> {
         Notification::Prompt(_)
         | Notification::FileOpen { .. }
         | Notification::FileClosed { .. }
-        | Notification::Beacon(_) => None,
+        | Notification::Beacon(_)
+        | Notification::TargetMoved(_) => None,
     }
 }

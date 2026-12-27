@@ -78,6 +78,8 @@ impl core::fmt::Debug for PacketType {
 pub struct PacketId(pub u32);
 
 impl PacketId {
+    /// Id of a kernel's first data packet (0x801cdb80).
+    pub const TARGET_INITIAL: Self = Self(0);
     /// Initial value of the kernel's expected receive id (0x801cdb84).
     pub const HOST_INITIAL: Self = Self(0x8000_0000);
 

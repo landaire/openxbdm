@@ -62,6 +62,8 @@ kernel beacon instead of ending discovery after ten seconds.
 
 The `host` command keeps the console running while attached. It continues every event, prints debug output and module loads, and answers the kernel's host file requests.
 
+A development kit starts in two stages with a kernel each, and the second kernel can get another address than the first. `host` then follows it, with the same `--file` list, and prints `target restarted at ADDRESS, new session`. It does so only after the first kernel announced its end, which a power cut does not do, and not when `--target` or `OPENXBDM_KD_TARGET` names the address.
+
 Each module load asks the host first with a path such as `host:\Device\Flash\xbdm.xex`. Every requested path is printed, and if something catches your eye you can use `--file` to serve that path (compared case-insensitively) from a local file. Other paths are answered as not found and the kernel loads from its own devices.
 
 To boot XBDM from a local image:

@@ -1,5 +1,6 @@
 //! Blocking kernel debugger client.
 
+use std::net::SocketAddr;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -14,6 +15,7 @@ use openxbdm_kd_core::manipulate::Request;
 use openxbdm_kd_core::manipulate::Version;
 use openxbdm_kd_core::packet::BREAK_IN;
 use openxbdm_kd_core::packet::MAX_DATAGRAM_LEN;
+use openxbdm_kd_core::session::is_kernel_start;
 
 use crate::error::KdError;
 use crate::host_files::HostFiles;
@@ -31,7 +33,8 @@ use crate::transport::DatagramTransport;
 pub const RETRANSMIT_INTERVAL: Duration = Duration::from_millis(500);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub type TraceFn = Box<dyn FnMut(Direction, &[u8]) + Send>;
+/// Receives every exchanged datagram with the address of the target.
+pub type TraceFn = Box<dyn FnMut(Direction, SocketAddr, &[u8]) + Send>;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Direction {
@@ -45,6 +48,7 @@ where
 {
     transport: T,
     link: Link,
+    follow_target: bool,
     trace: Option<TraceFn>,
     buffer: Box<[u8; MAX_DATAGRAM_LEN]>,
 }
@@ -57,6 +61,7 @@ where
         Self {
             transport,
             link: Link::new(),
+            follow_target: false,
             trace: None,
             buffer: Box::new([0; MAX_DATAGRAM_LEN]),
         }
@@ -78,6 +83,14 @@ where
         self.link.hold_loads = names;
     }
 
+    /// Continues with the next kernel at another address after the current
+    /// one announced its end. Each kernel requests its address anew: DHCP may
+    /// answer the second kernel of a boot and not the first, which then used
+    /// an APIPA address.
+    pub fn follow_target(&mut self) {
+        self.follow_target = true;
+    }
+
     pub fn set_trace(&mut self, trace: TraceFn) {
         self.trace = Some(trace);
     }
@@ -93,7 +106,7 @@ where
 
     fn transmit(&mut self, datagram: &[u8]) -> Result<(), KdError> {
         if let Some(trace) = self.trace.as_mut() {
-            trace(Direction::Sent, datagram);
+            trace(Direction::Sent, self.transport.target(), datagram);
         }
 
         self.transport.send(datagram)?;
@@ -126,7 +139,7 @@ where
         };
 
         if let Some(trace) = trace.as_mut() {
-            trace(Direction::Sent, datagram);
+            trace(Direction::Sent, transport.target(), datagram);
         }
         transport.send(datagram)?;
 
@@ -139,14 +152,52 @@ where
         self.transmit(&BREAK_IN)
     }
 
+    /// Receives a datagram from the target. The first packet of the next
+    /// kernel moves the target to its address.
+    fn receive(&mut self, timeout: Duration) -> Result<Option<usize>, KdError> {
+        let deadline = Instant::now() + timeout;
+
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+
+            let Some((length, source)) = self.transport.recv(&mut self.buffer[..], remaining)?
+            else {
+                return Ok(None);
+            };
+            let target = self.transport.target();
+            if source == target {
+                return Ok(Some(length));
+            }
+
+            if self.follow_target
+                && self.link.ended
+                && source.port() == target.port()
+                && is_kernel_start(&self.buffer[..length])
+            {
+                self.transport.set_target(source);
+                self.link.begin_session(source);
+                return Ok(Some(length));
+            }
+
+            tracing::debug!(%source, "ignored datagram from another peer");
+        }
+    }
+
     /// Receives and handles one datagram.
     fn pump(&mut self, timeout: Duration) -> Result<Option<Incoming>, KdError> {
-        let Some(length) = self.transport.recv(&mut self.buffer[..], timeout)? else {
+        let Some(length) = self.receive(timeout)? else {
             return Ok(None);
         };
 
         if let Some(trace) = self.trace.as_mut() {
-            trace(Direction::Received, &self.buffer[..length]);
+            trace(
+                Direction::Received,
+                self.transport.target(),
+                &self.buffer[..length],
+            );
         }
 
         let mut outbox = Outbox::default();

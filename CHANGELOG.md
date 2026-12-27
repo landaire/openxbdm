@@ -62,6 +62,7 @@
 
 - Add `openxbdm-kd host`: acts as the console's debugger host, serves the kernel's host file requests from `--file` mappings (for example XBDM from a local image), and keeps an image's load-symbols stop (`--stop-on-load`) so memory can be patched before its entry point runs.
 - The host file service fails with `HostFileError`, converted to the FILE_IO reply status.
+- `openxbdm-kd host` follows the console when the next kernel starts at another network address, as in the second stage of a development kit's boot. It stays at an address given with `--target` or `OPENXBDM_KD_TARGET`.
 - Serving `DEVKIT\FlashEx\xbdm.xex` from the host boots openxbdm without writing the console disk; stopping the host and rebooting returns to stock XBDM.
 - `openxbdm-kd gdbserver` shows every processor as a thread (reading another processor's registers switches the kernel to it), forwards debug output and module loads to the debugger console, holds the console at an image load with `--stop-on-load`, and makes the kernel report to the host as soon as it starts. `--registers 32` describes the low words of the registers as 32-bit PowerPC (`powerpc:common`) for titles compiled as 32-bit code, so GDB loads their ELF and both debuggers unwind their frames; the default `64` describes the registers as they are. A trap that another processor reaches at a step target is reported for that processor, not as the end of the step.
 - Add `openxbdm-kd gdbserver --stop-on-connect` to hold the safe attachment stop while the debugger connects.

@@ -52,9 +52,8 @@ pub fn host(
 
     if let Some(path) = log_file {
         let mut log = open_log(path)?;
-        let peer = client.transport().target();
 
-        client.set_trace(Box::new(move |direction, datagram| {
+        client.set_trace(Box::new(move |direction, peer, datagram| {
             if direction == Direction::Received
                 && let Err(error) = writeln!(log, "{}", log_line(peer, datagram))
             {

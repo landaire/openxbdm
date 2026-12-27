@@ -35,6 +35,7 @@ use crate::packet::PacketId;
 use crate::packet::PacketType;
 use crate::packet::Verified;
 use crate::packet::encode_data;
+use crate::state_change::StateChange;
 
 pub use self::error::SessionError;
 
@@ -206,4 +207,18 @@ impl Default for Session {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether `datagram` is the first packet of a kernel: a valid load of the
+/// kernel image under the first id.
+pub fn is_kernel_start(datagram: &[u8]) -> bool {
+    let Ok(Datagram::Data(packet)) = Datagram::decode(datagram) else {
+        return false;
+    };
+
+    packet.id() == PacketId::TARGET_INITIAL
+        && packet.packet_type() == PacketType::STATE_CHANGE
+        && packet.verify().is_ok_and(|packet| {
+            StateChange::decode(packet.payload()).is_ok_and(|change| change.is_kernel_load())
+        })
 }

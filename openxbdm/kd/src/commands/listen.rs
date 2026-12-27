@@ -25,10 +25,9 @@ pub fn listen(
     client: &mut KdClient<UdpTransport>,
     log_file: Option<PathBuf>,
 ) -> Result<(), Report<CliError>> {
-    let peer = client.transport().target();
     let mut log = log_file.map(open_log).transpose()?;
 
-    client.set_trace(Box::new(move |direction, datagram| {
+    client.set_trace(Box::new(move |direction, peer, datagram| {
         let arrow = match direction {
             Direction::Sent => "->",
             Direction::Received => "<-",

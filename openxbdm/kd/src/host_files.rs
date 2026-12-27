@@ -93,6 +93,12 @@ impl HostFiles {
         })
     }
 
+    /// Closes the files a kernel left open when it ended. The mappings stay,
+    /// and later handles differ from the closed ones.
+    pub fn close_all(&mut self) {
+        self.open.clear();
+    }
+
     fn open_mapping(&mut self, mapping: usize, console_path: String) -> io::Result<OpenedFile> {
         let file = File::open(&self.mappings[mapping].local_path)?;
         let size = file.metadata()?.len();

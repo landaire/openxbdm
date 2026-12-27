@@ -74,6 +74,19 @@ Receive (0x801ba588), send (0x801ba848):
   acknowledgement. Without it, stops send their state change once and do not
   wait.
 
+## Restart
+
+- Before a reboot or a shadow boot the last message is an unload with image
+  base -1, size 0 and an empty name.
+- The first data packet of a kernel is the load of `xboxkrnl.exe` with id 0.
+  The kernel expects 0x80000000 from the host.
+- Every kernel requests its address anew (0x801b8ff0). In one boot of a
+  development kit the first kernel used 169.254.59.246 and the second
+  192.168.1.24. The kernel takes an APIPA address when DHCP does not answer
+  it.
+- Silence does not show that a kernel ended: a busy one sent nothing for 41 s
+  in an emulator.
+
 ## State change (type 7)
 
 0xf0-byte header; fields below +0xc4 little-endian, control report from

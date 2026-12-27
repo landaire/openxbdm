@@ -1,0 +1,57 @@
+---
+source: openxbdm/kd/tests/restart.rs
+expression: host.transcript()
+---
+<- 169.254.58.177:50000 data StateChange PacketId(0x00000000) 253 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "xboxkrnl.exe" base 0xffffffff80040000 size 0x240000
+  [load xboxkrnl.exe]
+  -> 169.254.58.177:50000 control Acknowledge PacketId(0x00000000)
+  -> 169.254.58.177:50000 data Manipulate PacketId(0x80000000) 56 bytes: Continue status 0x00000000
+<- 169.254.58.177:50000 control Acknowledge PacketId(0x80000000)
+<- 169.254.58.177:50000 data FileIo PacketId(0x00000002) 106 bytes: file open "host:\xboxromw2d.bin"
+  [file open host:\xboxromw2d.bin: not mapped]
+  -> 169.254.58.177:50000 control Acknowledge PacketId(0x00000002)
+  -> 169.254.58.177:50000 data FileIo PacketId(0x80000002) 64 bytes: file reply Failed { api: Open, status: NtStatus(0xc0000034) } data 0x0
+<- 169.254.58.177:50000 control Acknowledge PacketId(0x80000002)
+<- 169.254.58.177:50000 data FileIo PacketId(0x00000004) 178 bytes: file open "host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex"
+  [file open host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex: served]
+  -> 169.254.58.177:50000 control Acknowledge PacketId(0x00000004)
+  -> 169.254.58.177:50000 data FileIo PacketId(0x80000004) 64 bytes: file reply Opened(OpenedFile { handle: HostFileHandle(1), size: 42 }) data 0x0
+<- 169.254.58.177:50000 control Acknowledge PacketId(0x80000004)
+<- 169.254.58.177:50000 data StateChange PacketId(0x00000006) 241 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "" base 0xffffffffffffffff size 0x0 unload
+  [unload ]
+  -> 169.254.58.177:50000 control Acknowledge PacketId(0x00000006)
+  -> 169.254.58.177:50000 data Manipulate PacketId(0x80000006) 56 bytes: Continue status 0x00000000
+<- 169.254.58.177:50000 data StateChange PacketId(0x00000006) 241 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "" base 0xffffffffffffffff size 0x0 unload
+  -> 169.254.58.177:50000 control Acknowledge PacketId(0x00000006)
+<- 169.254.58.177:50000 control Acknowledge PacketId(0x80000006)
+<- 192.168.1.24:50000 beacon host 192.168.1.74 word 0x0
+<- 192.168.1.24:50000 beacon host 192.168.1.74 word 0x0
+<- 192.168.1.24:50000 data StateChange PacketId(0x00000000) 253 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "xboxkrnl.exe" base 0xffffffff80040000 size 0x240000
+  [TargetMoved(192.168.1.24:50000)]
+  [load xboxkrnl.exe]
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000000)
+  -> 192.168.1.24:50000 data Manipulate PacketId(0x80000000) 56 bytes: Continue status 0x00000000
+<- 169.254.58.177:50000 data StateChange PacketId(0x00000006) 241 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "" base 0xffffffffffffffff size 0x0 unload
+<- 192.168.1.24:50000 data StateChange PacketId(0x00000000) 253 bytes: LoadSymbols processor 0/1 thread 0x0 pc 0x0 "xboxkrnl.exe" base 0xffffffff80040000 size 0x240000
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000000)
+<- 192.168.1.24:50000 control Acknowledge PacketId(0x80000000)
+<- 192.168.1.24:50000 beacon host 192.168.1.74 word 0x0
+  [Beacon(Beacon { unidentified: 0, host_address: 192.168.1.74 })]
+<- 192.168.1.24:50000 data FileIo PacketId(0x00000002) 178 bytes: file open "host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex"
+  [file open host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex: served]
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000002)
+  -> 192.168.1.24:50000 data FileIo PacketId(0x80000002) 64 bytes: file reply Opened(OpenedFile { handle: HostFileHandle(2), size: 42 }) data 0x0
+<- 192.168.1.24:50000 control Acknowledge PacketId(0x80000002)
+<- 192.168.1.24:50000 data FileIo PacketId(0x00000004) 64 bytes: file read handle 1 offset 0x0 length 0x10
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000004)
+  -> 192.168.1.24:50000 data FileIo PacketId(0x80000004) 64 bytes: file reply Failed { api: Read, status: NtStatus(0xc0000008) } data 0x0
+<- 192.168.1.24:50000 control Acknowledge PacketId(0x80000004)
+<- 192.168.1.24:50000 data FileIo PacketId(0x00000006) 64 bytes: file read handle 2 offset 0x0 length 0x10
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000006)
+  -> 192.168.1.24:50000 data FileIo PacketId(0x80000006) 80 bytes: file reply Read data 0x10
+<- 192.168.1.24:50000 control Acknowledge PacketId(0x80000006)
+<- 192.168.1.24:50000 data FileIo PacketId(0x00000008) 64 bytes: file close handle 2
+  [file close host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex: 16 bytes]
+  -> 192.168.1.24:50000 control Acknowledge PacketId(0x00000008)
+  -> 192.168.1.24:50000 data FileIo PacketId(0x80000008) 64 bytes: file reply Closed data 0x0
+<- 192.168.1.24:50000 control Acknowledge PacketId(0x80000008)

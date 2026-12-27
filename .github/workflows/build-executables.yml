@@ -46,8 +46,9 @@ jobs:
           extraPullNames: devenv
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
+      # From the nixpkgs revision in flake.lock.
       - name: Install devenv
-        run: nix profile install nixpkgs#devenv
+        run: nix profile install --inputs-from . nixpkgs#devenv
 
       - name: Build and archive the host tools and FFI libraries
         env:

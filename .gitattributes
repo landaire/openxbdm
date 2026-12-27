@@ -4,3 +4,5 @@
 bin/buck2 text eol=lf
 toolchains/buck2 text eol=lf
 *.cmd -text
+# The kd restart tests record its size.
+openxbdm/kd/tests/fixtures/served.txt -text

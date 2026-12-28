@@ -6,7 +6,7 @@ base_version = "2.0.21256.0"
 image_flags = ["SMALL_PAGES"]
 module_flags = ["EXPORTS_TO_TITLE", "SYSTEM_DEBUGGER", "DLL"]
 compress = true
-encrypt = "retail"
+encrypt = "devkit"
 
 [imports]
 version = "2.0.21256.0"

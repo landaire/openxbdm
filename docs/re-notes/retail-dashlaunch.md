@@ -7,7 +7,7 @@ Retail support and the hardware evidence in this note were contributed by [tuxus
 - Retail kernel `2.0.17559.0`.
 - DashLaunch 3.21 with `launch.xex` export 1 identifying itself as `DL30`.
 - A console kernel patched to permit direct kernel memory writes.
-- The retail-encrypted XEX at `0x91500000`, loaded as a DashLaunch plugin.
+- The XEX at `0x91500000`, loaded as a DashLaunch plugin.
 
 Other retail kernel builds are not inferred. Module-list discovery rejects an unknown kernel build instead of using unverified offsets. DashLaunch data is rejected unless its layout identifier is `DL30`.
 
@@ -52,4 +52,4 @@ The `DebugMonitor` XAM network caller is not initialized on retail. The retail b
 
 ## Image layout
 
-`launch.xex` occupies the devkit module range at `0x91f00000` on retail. The retail image uses `0x91500000`, a verified free range between resident system modules. Its manifest selects that address, retail encryption, and no devkit bounding path.
+`launch.xex` occupies the devkit module range at `0x91f00000` on retail. The retail image uses `0x91500000`, a verified free range between resident system modules. Its manifest selects that address, the development key, and no devkit bounding path. A build keyed with the retail key but signed with the development key returned `STATUS_FILE_CORRUPT_ERROR` from `XexLoadImage` on a patched retail console, and XexTool 6.1 could not read it (openxbdm#4).

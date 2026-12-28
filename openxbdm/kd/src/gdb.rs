@@ -10,9 +10,9 @@
 //! debugger console as `O` packets.
 
 mod arch;
+mod connection;
 
 use std::io;
-use std::io::Write;
 use std::marker::PhantomData;
 use std::net::TcpStream;
 use std::num::NonZeroUsize;
@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use gdbstub::common::Signal;
 use gdbstub::common::Tid;
+use gdbstub::conn::Connection;
 use gdbstub::conn::ConnectionExt;
 use gdbstub::stub::DisconnectReason;
 use gdbstub::stub::GdbStub;
@@ -58,6 +59,8 @@ use crate::step;
 use crate::step::StepPlan;
 use crate::stop::StopReport;
 use crate::transport::DatagramTransport;
+
+use self::connection::DebuggerConnection;
 
 pub use self::arch::ContextRegisters;
 pub use self::arch::Registers32;
@@ -434,10 +437,8 @@ where
         self.resume_from_home(ContinueDisposition::Handled)
     }
 
-    /// Sends pending console text to the debugger. gdbstub leaves the socket
-    /// non-blocking after a peek; a packet must not be cut short.
-    fn forward_console(&mut self, conn: &mut TcpStream) -> io::Result<()> {
-        conn.set_nonblocking(false)?;
+    /// Sends pending console text to the debugger.
+    fn forward_console(&mut self, conn: &mut DebuggerConnection) -> io::Result<()> {
         while let Ok(text) = self.console.try_recv() {
             write_console_packets(conn, &text)?;
         }
@@ -723,12 +724,12 @@ where
     A: XenonArch,
 {
     type Target = KdTarget<T, A>;
-    type Connection = TcpStream;
+    type Connection = DebuggerConnection;
     type StopReason = MultiThreadStopReason<u64>;
 
     fn wait_for_stop_reason(
         target: &mut KdTarget<T, A>,
-        conn: &mut TcpStream,
+        conn: &mut DebuggerConnection,
     ) -> Result<
         run_blocking::Event<Self::StopReason>,
         run_blocking::WaitForStopReasonError<KdError, io::Error>,
@@ -830,7 +831,7 @@ where
     T: DatagramTransport,
     A: XenonArch,
 {
-    let gdb = GdbStub::new(stream);
+    let gdb = GdbStub::new(DebuggerConnection::new(stream));
 
     gdb.run_blocking::<KdEventLoop<T, A>>(target)
 }
@@ -849,7 +850,7 @@ fn instruction_address(address: u64) -> u32 {
 }
 
 /// Writes `text` as console output packets (`O` followed by hex digits).
-fn write_console_packets(conn: &mut TcpStream, text: &[u8]) -> io::Result<()> {
+fn write_console_packets(conn: &mut DebuggerConnection, text: &[u8]) -> io::Result<()> {
     /// Text bytes per packet; well below the packet size the stub reports.
     const CHUNK: usize = 256;
     const HEX: &[u8; 16] = b"0123456789abcdef";

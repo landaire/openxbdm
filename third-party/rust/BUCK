@@ -6,7 +6,7 @@ load("//build_defs:third_party.bzl", "cargo")
 git_fetch(
     name = "acceleration-2db5a2638de2d497.git",
     repo = "https://github.com/landaire/acceleration",
-    rev = "fe8a57aea2d3b994001f9853e77a3e402a68b36d",
+    rev = "4111c2f7b42421665e821b2ae06074187414733e",
     visibility = [],
 )
 
@@ -4455,7 +4455,7 @@ cargo.rust_library(
         "linux-x86_64": dict(),
         "macos-arm64": dict(),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.48"],
         ),
     },
     visibility = [],
@@ -7417,7 +7417,7 @@ cargo.rust_library(
             deps = [":libc-0.2"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.52"],
         ),
     },
     visibility = [],
@@ -7701,56 +7701,13 @@ cargo.rust_library(
 )
 
 alias(
-    name = "fatx",
-    actual = ":fatx-0.4",
-    visibility = ["PUBLIC"],
-)
-
-cargo.rust_library(
-    name = "fatx-0.4",
-    srcs = [":acceleration-2db5a2638de2d497.git"],
-    crate = "fatx",
-    crate_root = "acceleration-2db5a2638de2d497/crates/fatx/src/lib.rs",
-    edition = "2024",
-    env = {
-        "CARGO_BIN_NAME": "fatx",
-        "CARGO_CRATE_NAME": "fatx",
-        "CARGO_MANIFEST_DIR": "acceleration-2db5a2638de2d497",
-        "CARGO_PKG_AUTHORS": "Lander Brandt",
-        "CARGO_PKG_DESCRIPTION": "Sans-io reader, writer and forensic scanner for Xbox 360 FATX volumes",
-        "CARGO_PKG_HOMEPAGE": "",
-        "CARGO_PKG_NAME": "fatx",
-        "CARGO_PKG_README": "",
-        "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
-        "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "0",
-        "CARGO_PKG_VERSION_PRE": "",
-    },
-    features = ["default"],
-    platform = {
-        "linux-x86_64": dict(),
-        "macos-arm64": dict(),
-        "windows-msvc": dict(),
-    },
-    visibility = [],
-    deps = [
-        ":fskit-0.2",
-        ":thiserror-2",
-        ":xenon_io-0.4",
-    ],
-)
-
-alias(
     name = "fatxtool",
-    actual = ":fatxtool-0.4",
+    actual = ":fatxtool-0.6",
     visibility = ["PUBLIC"],
 )
 
 cargo.rust_library(
-    name = "fatxtool-0.4",
+    name = "fatxtool-0.6",
     srcs = [":acceleration-2db5a2638de2d497.git"],
     crate = "fatxtool",
     crate_root = "acceleration-2db5a2638de2d497/crates/fatxtool/src/lib.rs",
@@ -7766,9 +7723,9 @@ cargo.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
+        "CARGO_PKG_VERSION": "0.6.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_MINOR": "6",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
@@ -7786,13 +7743,13 @@ cargo.rust_library(
         ":anstream-1",
         ":anstyle-1",
         ":clap-4",
-        ":fatx-0.4",
         ":memmap2-0.9",
         ":rootcause-0.12",
         ":same-file-1",
         ":thiserror-2",
-        ":xenon_disk-0.4",
-        ":xenon_io-0.4",
+        ":xenon_disk-0.6",
+        ":xenon_fatx-0.6",
+        ":xenon_io-0.6",
     ],
 )
 
@@ -14597,7 +14554,7 @@ cargo.rust_library(
             deps = [":libc-0.2"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.52"],
         ),
     },
     visibility = [],
@@ -14951,7 +14908,7 @@ cargo.rust_library(
         "windows-msvc": dict(
             deps = [
                 ":jiff-tzdb-platform-0.1",
-                ":windows-sys-0.61",
+                ":windows-sys-0.52",
             ],
         ),
     },
@@ -25872,7 +25829,7 @@ cargo.rust_library(
             named_deps = {
                 "libc_errno": ":errno-0.3",
             },
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.52"],
         ),
     },
     rustc_flags = ["@$(location :rustix-1-build-script-run[rustc_flags])"],
@@ -29908,7 +29865,7 @@ cargo.rust_library(
             deps = [":rustix-1"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.52"],
         ),
     },
     visibility = [],
@@ -34069,7 +34026,7 @@ cargo.rust_library(
         "windows-msvc": dict(),
     },
     visibility = [],
-    deps = [":windows-sys-0.61"],
+    deps = [":windows-sys-0.48"],
 )
 
 cargo.http_archive(
@@ -34896,6 +34853,106 @@ cargo.rust_library(
 )
 
 cargo.http_archive(
+    name = "windows-sys-0.48.0.crate",
+    sha256 = "677d2418bec65e3338edb076e806bc1ec15693c5d0104683f2efe857f61056a9",
+    strip_prefix = "windows-sys-0.48.0",
+    urls = ["https://static.crates.io/crates/windows-sys/0.48.0/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "windows-sys-0.48",
+    srcs = [":windows-sys-0.48.0.crate"],
+    crate = "windows_sys",
+    crate_root = "windows-sys-0.48.0.crate/src/lib.rs",
+    edition = "2018",
+    env = {
+        "CARGO_BIN_NAME": "windows_sys",
+        "CARGO_CRATE_NAME": "windows_sys",
+        "CARGO_MANIFEST_DIR": "windows-sys-0.48.0.crate",
+        "CARGO_PKG_AUTHORS": "Microsoft",
+        "CARGO_PKG_DESCRIPTION": "Rust for Windows",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "windows-sys",
+        "CARGO_PKG_README": "readme.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/microsoft/windows-rs",
+        "CARGO_PKG_RUST_VERSION": "1.48",
+        "CARGO_PKG_VERSION": "0.48.0",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "48",
+        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "Win32",
+        "Win32_Foundation",
+        "Win32_Storage",
+        "Win32_Storage_FileSystem",
+        "Win32_System",
+        "Win32_System_Console",
+        "Win32_System_SystemInformation",
+        "default",
+    ],
+    platform = {
+        "windows-msvc": dict(),
+    },
+    visibility = [],
+    deps = [":windows-targets-0.48"],
+)
+
+cargo.http_archive(
+    name = "windows-sys-0.52.0.crate",
+    sha256 = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d",
+    strip_prefix = "windows-sys-0.52.0",
+    urls = ["https://static.crates.io/crates/windows-sys/0.52.0/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "windows-sys-0.52",
+    srcs = [":windows-sys-0.52.0.crate"],
+    crate = "windows_sys",
+    crate_root = "windows-sys-0.52.0.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "windows_sys",
+        "CARGO_CRATE_NAME": "windows_sys",
+        "CARGO_MANIFEST_DIR": "windows-sys-0.52.0.crate",
+        "CARGO_PKG_AUTHORS": "Microsoft",
+        "CARGO_PKG_DESCRIPTION": "Rust for Windows",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "windows-sys",
+        "CARGO_PKG_README": "readme.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/microsoft/windows-rs",
+        "CARGO_PKG_RUST_VERSION": "1.56",
+        "CARGO_PKG_VERSION": "0.52.0",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "52",
+        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "Win32",
+        "Win32_Foundation",
+        "Win32_Networking",
+        "Win32_Networking_WinSock",
+        "Win32_Storage",
+        "Win32_Storage_FileSystem",
+        "Win32_System",
+        "Win32_System_Console",
+        "Win32_System_Diagnostics",
+        "Win32_System_Diagnostics_Debug",
+        "Win32_System_Time",
+        "default",
+    ],
+    platform = {
+        "windows-msvc": dict(),
+    },
+    visibility = [],
+    deps = [":windows-targets-0.52"],
+)
+
+cargo.http_archive(
     name = "windows-sys-0.61.2.crate",
     sha256 = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc",
     strip_prefix = "windows-sys-0.61.2",
@@ -34950,7 +35007,6 @@ cargo.rust_library(
         "Win32_System_LibraryLoader",
         "Win32_System_Pipes",
         "Win32_System_Registry",
-        "Win32_System_SystemInformation",
         "Win32_System_SystemServices",
         "Win32_System_Threading",
         "Win32_System_Time",
@@ -34966,6 +35022,44 @@ cargo.rust_library(
     },
     visibility = [],
     deps = [":windows-link-0.2"],
+)
+
+cargo.http_archive(
+    name = "windows-targets-0.48.5.crate",
+    sha256 = "9a2fa6e2155d7247be68c096456083145c183cbbbc2764150dda45a87197940c",
+    strip_prefix = "windows-targets-0.48.5",
+    urls = ["https://static.crates.io/crates/windows-targets/0.48.5/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "windows-targets-0.48",
+    srcs = [":windows-targets-0.48.5.crate"],
+    crate = "windows_targets",
+    crate_root = "windows-targets-0.48.5.crate/src/lib.rs",
+    edition = "2018",
+    env = {
+        "CARGO_BIN_NAME": "windows_targets",
+        "CARGO_CRATE_NAME": "windows_targets",
+        "CARGO_MANIFEST_DIR": "windows-targets-0.48.5.crate",
+        "CARGO_PKG_AUTHORS": "Microsoft",
+        "CARGO_PKG_DESCRIPTION": "Import libs for Windows",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "windows-targets",
+        "CARGO_PKG_README": "readme.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/microsoft/windows-rs",
+        "CARGO_PKG_RUST_VERSION": "",
+        "CARGO_PKG_VERSION": "0.48.5",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "48",
+        "CARGO_PKG_VERSION_PATCH": "5",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    platform = {
+        "windows-msvc": dict(),
+    },
+    rustc_flags = ["--cfg=windows_raw_dylib"],
+    visibility = [],
 )
 
 cargo.http_archive(
@@ -35554,7 +35648,7 @@ cargo.rust_library(
 )
 
 cargo.rust_library(
-    name = "xecrypt-0.4",
+    name = "xecrypt-0.6",
     srcs = [":acceleration-2db5a2638de2d497.git"],
     crate = "xecrypt",
     crate_root = "acceleration-2db5a2638de2d497/crates/xecrypt/src/lib.rs",
@@ -35570,9 +35664,9 @@ cargo.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
+        "CARGO_PKG_VERSION": "0.6.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_MINOR": "6",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
@@ -35590,18 +35684,18 @@ cargo.rust_library(
         ":rsa-0.9",
         ":sha1-0.11",
         ":thiserror-2",
-        ":xenon_types-0.4",
+        ":xenon_types-0.6",
     ],
 )
 
 alias(
     name = "xenon_disk",
-    actual = ":xenon_disk-0.4",
+    actual = ":xenon_disk-0.6",
     visibility = ["PUBLIC"],
 )
 
 cargo.rust_library(
-    name = "xenon_disk-0.4",
+    name = "xenon_disk-0.6",
     srcs = [":acceleration-2db5a2638de2d497.git"],
     crate = "xenon_disk",
     crate_root = "acceleration-2db5a2638de2d497/crates/xenon_disk/src/lib.rs",
@@ -35617,9 +35711,9 @@ cargo.rust_library(
         "CARGO_PKG_README": "",
         "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
+        "CARGO_PKG_VERSION": "0.6.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_MINOR": "6",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
@@ -35633,14 +35727,57 @@ cargo.rust_library(
         ":fskit-0.2",
         ":sha-1-0.10",
         ":thiserror-2",
-        ":xecrypt-0.4",
-        ":xenon_io-0.4",
-        ":xenon_types-0.4",
+        ":xecrypt-0.6",
+        ":xenon_io-0.6",
+        ":xenon_types-0.6",
+    ],
+)
+
+alias(
+    name = "xenon_fatx",
+    actual = ":xenon_fatx-0.6",
+    visibility = ["PUBLIC"],
+)
+
+cargo.rust_library(
+    name = "xenon_fatx-0.6",
+    srcs = [":acceleration-2db5a2638de2d497.git"],
+    crate = "fatx",
+    crate_root = "acceleration-2db5a2638de2d497/crates/fatx/src/lib.rs",
+    edition = "2024",
+    env = {
+        "CARGO_BIN_NAME": "fatx",
+        "CARGO_CRATE_NAME": "fatx",
+        "CARGO_MANIFEST_DIR": "acceleration-2db5a2638de2d497",
+        "CARGO_PKG_AUTHORS": "Lander Brandt",
+        "CARGO_PKG_DESCRIPTION": "Sans-io reader, writer and forensic scanner for Xbox 360 FATX volumes",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "xenon_fatx",
+        "CARGO_PKG_README": "",
+        "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
+        "CARGO_PKG_RUST_VERSION": "",
+        "CARGO_PKG_VERSION": "0.6.0",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "6",
+        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = ["default"],
+    platform = {
+        "linux-x86_64": dict(),
+        "macos-arm64": dict(),
+        "windows-msvc": dict(),
+    },
+    visibility = [],
+    deps = [
+        ":fskit-0.2",
+        ":thiserror-2",
+        ":xenon_io-0.6",
     ],
 )
 
 cargo.rust_library(
-    name = "xenon_io-0.4",
+    name = "xenon_io-0.6",
     srcs = [":acceleration-2db5a2638de2d497.git"],
     crate = "xenon_io",
     crate_root = "acceleration-2db5a2638de2d497/crates/xenon_io/src/lib.rs",
@@ -35656,9 +35793,9 @@ cargo.rust_library(
         "CARGO_PKG_README": "",
         "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
+        "CARGO_PKG_VERSION": "0.6.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_MINOR": "6",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
@@ -35715,7 +35852,7 @@ cargo.rust_library(
 )
 
 cargo.rust_library(
-    name = "xenon_types-0.4",
+    name = "xenon_types-0.6",
     srcs = [":acceleration-2db5a2638de2d497.git"],
     crate = "xenon_types",
     crate_root = "acceleration-2db5a2638de2d497/crates/xenon_types/src/lib.rs",
@@ -35731,9 +35868,9 @@ cargo.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/landaire/acceleration",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.4.0",
+        "CARGO_PKG_VERSION": "0.6.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_MINOR": "6",
         "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },

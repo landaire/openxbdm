@@ -67,7 +67,7 @@
             cargoLock = {
               lockFile = ./Cargo.lock;
               # The acceleration crates, a git dependency.
-              outputHashes."fatxtool-0.4.0" = "sha256-HlgQRYRH2qZ5lglUR4Y504vP0t/U4vXfT9ZPJRxOPt0=";
+              outputHashes."fatxtool-0.6.0" = "sha256-kdIEwANWLM70k3rF5EI7qXonM+2pvGTRPo4JnXUdkW0=";
             };
             cargoBuildFlags = cargoPackageFlags;
             cargoTestFlags = cargoPackageFlags;

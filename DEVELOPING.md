@@ -212,7 +212,7 @@ writes the notes of both.
 `[package.metadata.buck2.xbox360]` table names the default linker script
 and the feature-specific boot-guard and retail variants.
 `build_defs/update_buck_files.py` makes each binary an
-`xbox360_executable_core` of the xenon-forge cell
+`xbox360_executable` of the xenon-forge cell
 (`@xbox360//buck:xex.bzl`). That rule configures itself and its
 dependencies for the console, with the `core`, `alloc` and
 `compiler_builtins` crates that the cell builds from the standard library
@@ -248,7 +248,7 @@ collects them with `*(.xthunks .xthunks.*)` and
 
 Console crates are built for size (`toolchains/BUCK`): `-Copt-level=z`,
 one code generation unit, and `-Cpanic=immediate-abort`.
-`xbox360_executable_core` compiles the executable as one fat LTO code
+`xbox360_executable` compiles the executable as one fat LTO code
 generation unit, and rustc writes that unit as assembly along with the
 image it links (the `[asm]` subtarget and the default output of the
 executable).
@@ -394,8 +394,9 @@ which writes:
   `cdylib` crate type gets Cargo's shared library name.
 
 A crate built for the Xbox 360 has a `[package.metadata.buck2.xbox360]`
-table that names its XEX manifest (`manifest`). It may have only binaries,
-which become `xbox360_executable_core` rules (`@xbox360//buck:xex.bzl`)
+table that names its module kind (`kind`: `title`, `title-dll` or
+`system-module`) and its XEX manifest (`manifest`). It may have only binaries,
+which become `xbox360_executable` rules (`@xbox360//buck:xex.bzl`)
 without tests. The rule derives its linker script from the manifest.
 Build scripts of workspace crates are not supported.
 

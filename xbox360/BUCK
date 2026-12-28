@@ -16,6 +16,7 @@ _MODULE = "//openxbdm/server/xbox360:openxbdm-server-xbox360"
 xex_from_assembly(
     name = "openxbdm",
     executable = _MODULE + "-bin",
+    kind = "system-module",
     manifest = "xex.toml",
     out = "openxbdm.xex",
     visibility = ["PUBLIC"],
@@ -25,6 +26,7 @@ xex_from_assembly(
 xex_from_assembly(
     name = "openxbdm-boot-guard",
     executable = _MODULE + "-boot-guard-bin",
+    kind = "system-module",
     manifest = "xex.toml",
     out = "openxbdm-boot-guard.xex",
     visibility = ["PUBLIC"],
@@ -33,6 +35,7 @@ xex_from_assembly(
 xex_from_assembly(
     name = "openxbdm-retail-dashlaunch",
     executable = _MODULE + "-retail-dashlaunch-bin",
+    kind = "system-module",
     manifest = "xex-retail-dashlaunch.toml",
     out = "openxbdm-retail-dashlaunch.xex",
     visibility = ["PUBLIC"],
@@ -42,6 +45,7 @@ xex_from_assembly(
 xex_from_assembly(
     name = "openxbdm-no-rewrite",
     executable = _MODULE + "-bin",
+    kind = "system-module",
     manifest = "xex.toml",
     out = "openxbdm-no-rewrite.xex",
     rewrite = False,

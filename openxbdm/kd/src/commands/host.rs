@@ -14,6 +14,7 @@ use crate::client::KdClient;
 use crate::datagram_log::log_line;
 use crate::datagram_log::open_log;
 use crate::error::CliError;
+use crate::error::KdError;
 use crate::error::ValueError;
 use crate::host_files::FileMapping;
 use crate::host_files::HostFiles;
@@ -21,7 +22,7 @@ use crate::parse::parse_hex;
 use crate::parse::parse_u64;
 use crate::print::hexdump;
 use crate::print::print_stop_report;
-use crate::transport::UdpTransport;
+use crate::transport::DatagramTransport;
 
 /// Fails unless every mapped local file can be opened.
 pub fn check_host_files(files: &[FileMapping]) -> Result<(), Report<CliError>> {
@@ -40,13 +41,20 @@ pub fn check_host_files(files: &[FileMapping]) -> Result<(), Report<CliError>> {
 
 /// Serves `files`, continues every event, and holds the load of each image
 /// in `stop_on_load` while commands from standard input run. Received
-/// datagrams are appended to `log_file` when given.
-pub fn host(
-    client: &mut KdClient<UdpTransport>,
+/// datagrams are appended to `log_file` when given. Ends with an error of the
+/// socket only: a target that crashes, is silent or starts again is served
+/// when it answers.
+pub fn host<T>(
+    client: &mut KdClient<T>,
     files: Vec<FileMapping>,
     stop_on_load: Vec<String>,
     log_file: Option<PathBuf>,
-) -> Result<(), Report<CliError>> {
+) -> Result<(), Report<CliError>>
+where
+    T: DatagramTransport,
+{
+    const RETRY_DELAY: Duration = Duration::from_secs(1);
+
     client.set_host_files(HostFiles::new(files));
     client.set_hold_loads(stop_on_load);
 
@@ -64,11 +72,13 @@ pub fn host(
 
     let mut commands = None;
     loop {
-        if !client
-            .wait_for_stop(Duration::from_secs(1))
-            .map_err(CliError::from)?
-        {
-            continue;
+        match client.wait_for_stop(Duration::from_secs(1)) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                keep_serving(error)?;
+                continue;
+            }
         }
 
         let Some(stop) = client.stop().cloned() else {
@@ -85,22 +95,51 @@ pub fn host(
                 );
                 println!("commands: mem ADDRESS [LENGTH], write ADDRESS HEXBYTES, continue");
                 serve_commands(client, commands.get_or_insert_with(spawn_stdin_reader))?;
+                if client.stop().is_none() {
+                    continue;
+                }
             }
             None => print_stop_report(&stop),
         }
 
-        client.continue_from_stop().map_err(CliError::from)?;
+        if let Err(error) = client.release_stop() {
+            keep_serving(error)?;
+            // The stop is tried again after a pause.
+            client.service(RETRY_DELAY).map_err(CliError::from)?;
+            continue;
+        }
         println!("continued");
     }
 }
 
-/// Runs commands while the console is stopped. Returns at `continue` or at
-/// end of input. The kernel is serviced between commands.
-fn serve_commands(
-    client: &mut KdClient<UdpTransport>,
+/// Reports a failed exchange with the target. Returns an error of the socket.
+fn keep_serving(error: KdError) -> Result<(), Report<CliError>> {
+    if matches!(error, KdError::Io(_)) {
+        return Err(Report::new(CliError::from(error)));
+    }
+
+    tracing::warn!(%error, "the target did not complete an exchange; still serving");
+
+    Ok(())
+}
+
+/// Runs commands while the console is stopped. Returns at `continue`, at end
+/// of input, or when the console started again; commands that wait then are
+/// dropped, since they were meant for the kernel before. The kernel is
+/// serviced between commands.
+fn serve_commands<T>(
+    client: &mut KdClient<T>,
     commands: &mpsc::Receiver<String>,
-) -> Result<(), Report<CliError>> {
+) -> Result<(), Report<CliError>>
+where
+    T: DatagramTransport,
+{
     loop {
+        if client.stop().is_none() {
+            while commands.try_recv().is_ok() {}
+            return Ok(());
+        }
+
         let line = match commands.try_recv() {
             Ok(line) => line,
             Err(mpsc::TryRecvError::Empty) => {
@@ -130,11 +169,14 @@ fn serve_commands(
     }
 }
 
-fn command_mem(
-    client: &mut KdClient<UdpTransport>,
+fn command_mem<T>(
+    client: &mut KdClient<T>,
     address: &str,
     length: &str,
-) -> Result<(), Report<CliError>> {
+) -> Result<(), Report<CliError>>
+where
+    T: DatagramTransport,
+{
     let address = parse_u64(address).map_err(CliError::from)?;
     let length = parse_u64(length).map_err(CliError::from)?;
     let length =
@@ -153,11 +195,14 @@ fn command_mem(
     Ok(())
 }
 
-fn command_write(
-    client: &mut KdClient<UdpTransport>,
+fn command_write<T>(
+    client: &mut KdClient<T>,
     address: &str,
     hex: &str,
-) -> Result<(), Report<CliError>> {
+) -> Result<(), Report<CliError>>
+where
+    T: DatagramTransport,
+{
     let address = parse_u64(address).map_err(CliError::from)?;
     let bytes = parse_hex(hex).map_err(CliError::from)?;
 

@@ -62,7 +62,9 @@ kernel beacon instead of ending discovery after ten seconds.
 
 The `host` command keeps the console running while attached. It continues every event, prints debug output and module loads, and answers the kernel's host file requests.
 
-A development kit starts in two stages with a kernel each, and the second kernel can get another address than the first. `host` then follows it, with the same `--file` list, and prints `target restarted at ADDRESS, new session`. It does so only after the first kernel announced its end, which a power cut does not do, and not when `--target` or `OPENXBDM_KD_TARGET` names the address.
+`host` stays while the console starts again: in the second stage of a development kit's boot, after a reboot, and after a crash, whose dump it waits for. It serves the same `--file` list to every kernel and prints `target restarted at ADDRESS, new session`. A kernel can get another address than the one before it. `host` goes to another address only if it belongs to the same hardware (Ethernet) address, on the local network, and the kernel before ended or is silent. A kernel that starts elsewhere is reported and not served.
+
+kdnet has no authentication. Any machine on the local network can send with the addresses of the console and then read every file given with `--file`, so use `host` only on a network that you trust. With `--target` or `OPENXBDM_KD_TARGET`, `host` stays at one address. That narrows who can ask, but an address can be forged as well.
 
 Each module load asks the host first with a path such as `host:\Device\Flash\xbdm.xex`. Every requested path is printed, and if something catches your eye you can use `--file` to serve that path (compared case-insensitively) from a local file. Other paths are answered as not found and the kernel loads from its own devices.
 

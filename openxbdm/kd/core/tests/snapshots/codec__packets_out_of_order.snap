@@ -1,0 +1,17 @@
+---
+source: openxbdm/kd/core/tests/codec.rs
+expression: out
+---
+first: Next PacketId(0x00000000), acknowledged
+next: Next PacketId(0x00000002), acknowledged
+next: Next PacketId(0x00000004), acknowledged
+copy: Duplicate(PacketId(0x00000004)), acknowledged
+late copy: OutOfOrder(PacketId(0x00000002)), not acknowledged
+late first packet: OutOfOrder(PacketId(0x00000000)), not acknowledged
+after a lost message: Next PacketId(0x00000008), acknowledged
+same id after a message was given up: Next PacketId(0x00000008), acknowledged
+earlier kernel: OutOfOrder(PacketId(0x00000100)), not acknowledged
+earlier kernel doubled: OutOfOrder(PacketId(0x00000100)), not acknowledged
+unexplained: OutOfOrder(PacketId(0x00000200)), not acknowledged
+unexplained and repeated: NewKernel PacketId(0x00000200), acknowledged
+kernel that no host answered: NewKernel PacketId(0x00000000), acknowledged

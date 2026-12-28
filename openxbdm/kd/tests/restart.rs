@@ -1,147 +1,187 @@
-//! Kernels that start one after the other on one console, as in the two
-//! stages of a development kit's boot. The datagrams of the kernels are
-//! scripted; the transcript shows what the host answers.
+//! One `host` command and consoles that start again: at the same and at
+//! another address, announced and not, on a network that loses, doubles and
+//! delays datagrams. The kernels are simulated.
 
-use std::collections::VecDeque;
+mod simulation;
+
+use std::collections::BTreeSet;
 use std::fmt::Write;
-use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::MutexGuard;
 use std::time::Duration;
 
 use openxbdm_kd::FileOpenAnswer;
 use openxbdm_kd::KdClient;
+use openxbdm_kd::KdError;
 use openxbdm_kd::Notification;
 use openxbdm_kd::client::Direction;
-use openxbdm_kd::describe::describe;
+use openxbdm_kd::commands;
+use openxbdm_kd::hardware_address::HardwareAddress;
 use openxbdm_kd::host_files::FileMapping;
-use openxbdm_kd::host_files::HostFiles;
-use openxbdm_kd::transport::DatagramTransport;
-use openxbdm_kd_core::packet::Beacon;
-use openxbdm_kd_core::packet::ControlKind;
-use openxbdm_kd_core::packet::ControlPacket;
-use openxbdm_kd_core::packet::MAX_DATAGRAM_LEN;
-use openxbdm_kd_core::packet::PacketId;
-use openxbdm_kd_core::packet::PacketType;
-use openxbdm_kd_core::packet::encode_data;
 
-const FIRST_STAGE: &str = "169.254.58.177:50000";
-const SECOND_STAGE: &str = "192.168.1.24:50000";
+use self::simulation::Boot;
+use self::simulation::Console;
+use self::simulation::Faults;
+use self::simulation::Outcome;
+use self::simulation::SimulatedTransport;
+use self::simulation::Step;
+use self::simulation::World;
+
+const APIPA: &str = "169.254.94.110:50000";
+const OTHER_APIPA: &str = "169.254.25.85:50000";
+const DHCP: &str = "192.168.1.24:50000";
+const KERNEL: &str = r"host:\xboxromw2d.bin";
 const XAM: &str = r"host:\Device\Harddisk0\Partition1\DEVKIT\FlashEx\xam.xex";
+const NOT_MAPPED: &str = r"host:\Device\Flash\bootanim.xex";
 
-#[derive(Default)]
-struct Wire {
-    incoming: VecDeque<(SocketAddr, Vec<u8>)>,
-    transcript: String,
+const CONSOLE: HardwareAddress = HardwareAddress([2, 0, 0, 0, 0, 1]);
+const OTHER_CONSOLE: HardwareAddress = HardwareAddress([2, 0, 0, 0, 0, 2]);
+
+/// From the end of a kernel to the network setup of the next one.
+const SHADOW_BOOT: Duration = Duration::from_secs(3);
+const COLD_BOOT: Duration = Duration::from_secs(12);
+
+fn seconds(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
 }
 
-type SharedWire = Arc<Mutex<Wire>>;
-
-fn lock(wire: &SharedWire) -> MutexGuard<'_, Wire> {
-    wire.lock().unwrap()
-}
-
-struct ScriptedTransport {
-    wire: SharedWire,
-    target: SocketAddr,
-}
-
-impl DatagramTransport for ScriptedTransport {
-    fn target(&self) -> SocketAddr {
-        self.target
-    }
-
-    fn set_target(&mut self, address: SocketAddr) {
-        self.target = address;
-    }
-
-    fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
-        let line = describe(datagram, Direction::Sent);
-        writeln!(lock(&self.wire).transcript, "  -> {} {line}", self.target).unwrap();
-
-        Ok(())
-    }
-
-    fn recv(
-        &mut self,
-        buffer: &mut [u8],
-        _timeout: Duration,
-    ) -> io::Result<Option<(usize, SocketAddr)>> {
-        let mut wire = lock(&self.wire);
-        let Some((source, datagram)) = wire.incoming.pop_front() else {
-            return Ok(None);
-        };
-
-        let line = describe(&datagram, Direction::Received);
-        writeln!(wire.transcript, "<- {source} {line}").unwrap();
-        buffer[..datagram.len()].copy_from_slice(&datagram);
-
-        Ok(Some((datagram.len(), source)))
+fn boot(address: &str, delay: Duration, steps: impl IntoIterator<Item = Step>) -> Boot {
+    Boot {
+        address: address.parse().unwrap(),
+        delay,
+        steps: steps.into_iter().collect(),
     }
 }
 
-/// A client whose target is `FIRST_STAGE`.
-struct Host {
-    wire: SharedWire,
-    client: KdClient<ScriptedTransport>,
+/// The kernel of the flash, which starts the second stage.
+fn first_stage(address: &str, delay: Duration) -> Boot {
+    boot(
+        address,
+        delay,
+        [
+            Step::Print("0x72 INIT_BOOT_ANIMATION\n"),
+            Step::Fetch(NOT_MAPPED),
+            Step::Load("bootanim.xex"),
+            Step::Run(seconds(4)),
+            Step::Fetch(KERNEL),
+            Step::End,
+        ],
+    )
 }
 
-impl Host {
-    /// Serves a fixture as `XAM` and follows the target.
-    fn new() -> Self {
-        let mut host = Self::with_fixed_target();
-        host.client.follow_target();
+fn second_stage(address: &str, end: impl IntoIterator<Item = Step>) -> Boot {
+    let steps = [
+        Step::Print("AUDIODRV: "),
+        Step::Print("Initialization Complete\n"),
+        Step::Run(seconds(7)),
+        Step::Fetch(XAM),
+        Step::Load("xam.xex"),
+        Step::Run(seconds(10)),
+    ];
 
-        host
+    boot(address, SHADOW_BOOT, steps.into_iter().chain(end))
+}
+
+/// The end of a kernel that crashes and writes a dump. The console starts
+/// again without an announcement.
+fn crash() -> [Step; 6] {
+    [
+        Step::Fault,
+        Step::Print("Dump: Collecting header data...\n"),
+        Step::Busy(seconds(60)),
+        Step::Print("Writing header\n"),
+        Step::Busy(seconds(1)),
+        Step::Reset,
+    ]
+}
+
+struct Run {
+    world: Arc<Mutex<World>>,
+    notifications: Arc<Mutex<String>>,
+}
+
+impl Run {
+    /// Runs the `host` command until the consoles are done.
+    fn new(consoles: Vec<Console>, faults: Faults) -> Self {
+        Self::started_at(Duration::ZERO, consoles, faults)
     }
 
-    fn with_fixed_target() -> Self {
-        let wire = SharedWire::default();
-        let mut client = KdClient::new(ScriptedTransport {
-            wire: Arc::clone(&wire),
-            target: FIRST_STAGE.parse().unwrap(),
-        });
+    fn started_at(started: Duration, consoles: Vec<Console>, faults: Faults) -> Self {
+        Self::with_transport(consoles, faults, started, KdClient::follow_target)
+    }
 
-        client.set_host_files(HostFiles::new(vec![FileMapping {
-            console_path: XAM.to_owned(),
-            local_path: fixture_path("served.txt"),
-        }]));
-        let notified = Arc::clone(&wire);
+    fn with_fixed_target(consoles: Vec<Console>) -> Self {
+        Self::with_transport(consoles, Faults::default(), Duration::ZERO, |_| {})
+    }
+
+    fn with_transport(
+        consoles: Vec<Console>,
+        faults: Faults,
+        started: Duration,
+        configure: fn(&mut KdClient<SimulatedTransport>),
+    ) -> Self {
+        let world = Arc::new(Mutex::new(World::new(consoles, faults)));
+        let mut client = KdClient::new(SimulatedTransport::discover(Arc::clone(&world), started));
+        configure(&mut client);
+
+        let notifications = Arc::new(Mutex::new(String::new()));
+        let notified = Arc::clone(&notifications);
         client.set_notify(Box::new(move |notification| {
-            let line = notification_line(&notification);
-            writeln!(lock(&notified).transcript, "  {line}").unwrap();
+            write_notification(&mut notified.lock().unwrap(), &notification);
         }));
 
-        Self { wire, client }
-    }
+        let files = [KERNEL, XAM].map(|path| FileMapping {
+            console_path: path.to_owned(),
+            local_path: fixture_path("served.txt"),
+        });
+        let error = commands::host(&mut client, files.to_vec(), Vec::new(), None).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("end of the simulation"),
+            "{error:?}"
+        );
 
-    fn receive(&self, source: &str, datagrams: impl IntoIterator<Item = Vec<u8>>) {
-        let source = source.parse().unwrap();
-        lock(&self.wire)
-            .incoming
-            .extend(datagrams.into_iter().map(|datagram| (source, datagram)));
-    }
-
-    /// Handles every scripted datagram.
-    fn run(&mut self) {
-        while !lock(&self.wire).incoming.is_empty() {
-            self.client.service(Duration::from_millis(10)).unwrap();
+        Self {
+            world,
+            notifications,
         }
     }
 
-    fn transcript(&mut self) -> String {
-        self.run();
+    fn outcomes(&self, console: usize) -> Vec<(usize, Outcome)> {
+        self.world.lock().unwrap().consoles[console]
+            .outcomes
+            .clone()
+    }
 
-        lock(&self.wire).transcript.clone()
+    fn datagrams(&self) -> usize {
+        self.world.lock().unwrap().datagrams
+    }
+
+    fn sent_to(&self, address: &str) -> usize {
+        let address: SocketAddr = address.parse().unwrap();
+
+        self.world
+            .lock()
+            .unwrap()
+            .exchanged
+            .iter()
+            .filter(|exchanged| exchanged.direction == Direction::Sent && exchanged.peer == address)
+            .count()
+    }
+
+    fn transcript(&self) -> String {
+        format!(
+            "{}\n{}",
+            self.notifications.lock().unwrap(),
+            self.world.lock().unwrap().transcript()
+        )
     }
 }
 
-/// Buck2 sets CARGO_MANIFEST_DIR at run time relative to the project root,
-/// where its tests run; the compile-time value does not serve.
 fn fixture_path(name: &str) -> PathBuf {
+    // Buck2 sets CARGO_MANIFEST_DIR at run time relative to the project root,
+    // where its tests run; the compile-time value does not serve.
     let manifest_dir =
         std::env::var_os("CARGO_MANIFEST_DIR").expect("the test runner sets CARGO_MANIFEST_DIR");
 
@@ -151,209 +191,730 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 /// Without the local path, which depends on the test runner.
-fn notification_line(notification: &Notification<'_>) -> String {
+fn write_notification(out: &mut String, notification: &Notification<'_>) {
     match notification {
+        Notification::Print(text) => {
+            writeln!(out, "print {:?}", String::from_utf8_lossy(text)).unwrap();
+        }
         Notification::FileOpen { path, answer } => {
             let answer = match answer {
                 FileOpenAnswer::Served { .. } => "served",
                 FileOpenAnswer::NotMapped => "not mapped",
                 FileOpenAnswer::Failed { .. } => "failed",
             };
-            format!("[file open {path}: {answer}]")
+            writeln!(out, "file open {path}: {answer}").unwrap();
         }
         Notification::FileClosed {
             console_path,
             bytes_served,
-        } => format!("[file close {console_path}: {bytes_served} bytes]"),
-        Notification::LoadSymbols { path, unload, .. } => format!(
-            "[{} {}]",
+        } => writeln!(out, "file close {console_path}: {bytes_served} bytes").unwrap(),
+        Notification::LoadSymbols { path, unload, .. } => writeln!(
+            out,
+            "{} {}",
             if *unload { "unload" } else { "load" },
             String::from_utf8_lossy(path)
-        ),
-        other => format!("[{other:?}]"),
+        )
+        .unwrap(),
+        Notification::Beacon(_) => {}
+        other => writeln!(out, "{other:?}").unwrap(),
     }
 }
 
-fn data(packet_type: PacketType, id: u32, payload: &[u8]) -> Vec<u8> {
-    let mut datagram = vec![0; MAX_DATAGRAM_LEN];
-    let length = encode_data(&mut datagram, packet_type, PacketId(id), &[payload]).unwrap();
-    datagram.truncate(length);
+fn served(boot: usize, path: &'static str) -> (usize, Outcome) {
+    let bytes = std::fs::read(fixture_path("served.txt")).unwrap();
 
-    datagram
+    (boot, Outcome::Served { path, bytes })
 }
 
-fn state_change(id: u32, name: &str, base: u64, size: u32, unload: bool) -> Vec<u8> {
-    let mut payload = vec![0; 0xf0];
-    payload[..4].copy_from_slice(&0x3031u32.to_le_bytes());
-    payload[8..12].copy_from_slice(&1u32.to_le_bytes());
-    payload[0x20..0x24].copy_from_slice(&(name.len() as u32 + 1).to_le_bytes());
-    payload[0x28..0x30].copy_from_slice(&base.to_le_bytes());
-    payload[0x3c..0x40].copy_from_slice(&size.to_le_bytes());
-    payload[0x40] = unload.into();
-    payload.extend_from_slice(name.as_bytes());
-    payload.push(0);
-
-    data(PacketType::STATE_CHANGE, id, &payload)
+fn not_mapped(boot: usize) -> (usize, Outcome) {
+    (boot, Outcome::NotServed { path: NOT_MAPPED })
 }
 
-/// First packet of a kernel. It is the same for both kernels of a boot.
-fn kernel_start() -> Vec<u8> {
-    state_change(0, "xboxkrnl.exe", 0xffff_ffff_8004_0000, 0x240000, false)
+/// Two starts with two stages each and a crash between them. Each kernel has
+/// another address than the one before it.
+fn crashing_console() -> Console {
+    Console::new(
+        CONSOLE,
+        [
+            first_stage(APIPA, Duration::ZERO),
+            second_stage(DHCP, crash()),
+            first_stage(OTHER_APIPA, COLD_BOOT),
+            second_stage(APIPA, []),
+        ],
+    )
 }
 
-/// Last packet of a kernel before a shadow boot or a reboot.
-fn kernel_end(id: u32) -> Vec<u8> {
-    state_change(id, "", u64::MAX, 0, true)
+fn outcomes_of_crashing_console() -> Vec<(usize, Outcome)> {
+    vec![
+        not_mapped(0),
+        served(0, KERNEL),
+        served(1, XAM),
+        (1, Outcome::Continued),
+        not_mapped(2),
+        served(2, KERNEL),
+        served(3, XAM),
+    ]
 }
 
-fn file_open(id: u32, path: &str) -> Vec<u8> {
-    let mut payload = vec![0; 0x40];
-    payload[..4].copy_from_slice(&0x3430u32.to_le_bytes());
-    for unit in path.encode_utf16().chain([0]) {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
-
-    data(PacketType::FILE_IO, id, &payload)
+/// Two starts with two stages each at one address.
+fn console_at_one_address() -> Console {
+    Console::new(
+        CONSOLE,
+        [
+            first_stage(DHCP, Duration::ZERO),
+            second_stage(DHCP, [Step::End]),
+            first_stage(DHCP, COLD_BOOT),
+            second_stage(DHCP, []),
+        ],
+    )
 }
 
-fn file_read(id: u32, handle: u64) -> Vec<u8> {
-    let mut payload = vec![0; 0x40];
-    payload[..4].copy_from_slice(&0x3431u32.to_le_bytes());
-    payload[8..0x10].copy_from_slice(&handle.to_le_bytes());
-    payload[0x18..0x1c].copy_from_slice(&0x10u32.to_le_bytes());
-
-    data(PacketType::FILE_IO, id, &payload)
+fn outcomes_of_console_at_one_address() -> Vec<(usize, Outcome)> {
+    vec![
+        not_mapped(0),
+        served(0, KERNEL),
+        served(1, XAM),
+        not_mapped(2),
+        served(2, KERNEL),
+        served(3, XAM),
+    ]
 }
 
-fn file_close(id: u32, handle: u64) -> Vec<u8> {
-    let mut payload = vec![0; 0x40];
-    payload[..4].copy_from_slice(&0x3433u32.to_le_bytes());
-    payload[8..0x10].copy_from_slice(&handle.to_le_bytes());
+/// The next kernel starts before the silence of the reset one shows its end.
+fn quick_console() -> Console {
+    let steps = [Step::Fetch(KERNEL), Step::Run(seconds(10)), Step::Reset];
 
-    data(PacketType::FILE_IO, id, &payload)
+    Console::new(
+        CONSOLE,
+        [
+            boot(DHCP, Duration::ZERO, steps),
+            first_stage(APIPA, Duration::ZERO),
+        ],
+    )
 }
 
-/// The kernel's acknowledgement of the host packet `index`.
-fn acknowledge(index: u32) -> Vec<u8> {
-    ControlPacket::new(ControlKind::Acknowledge, PacketId(0x8000_0000 + 2 * index))
-        .encode()
-        .to_vec()
+fn outcomes_of_quick_console() -> Vec<(usize, Outcome)> {
+    vec![served(0, KERNEL), not_mapped(1), served(1, KERNEL)]
 }
 
-fn beacon() -> Vec<u8> {
-    Beacon {
-        unidentified: 0,
-        host_address: "192.168.1.74".parse().unwrap(),
-    }
-    .encode()
-    .to_vec()
+/// A kernel that ran before the host starts. Its next kernels are heard from
+/// their first packet on.
+fn running_console() -> Console {
+    let steps = [
+        Step::Run(seconds(60)),
+        Step::Fetch(NOT_MAPPED),
+        Step::Print("Neon: loaded\n"),
+        Step::Load("dash.xex"),
+        Step::Fetch(XAM),
+        Step::Run(seconds(4)),
+    ];
+
+    Console::new(
+        CONSOLE,
+        [
+            boot(DHCP, Duration::ZERO, steps.into_iter().chain(crash())),
+            first_stage(DHCP, COLD_BOOT),
+            second_stage(APIPA, []),
+        ],
+    )
 }
 
-/// A first stage that ends with `XAM` open under handle 1.
-fn first_stage() -> [Vec<u8>; 9] {
-    [
-        kernel_start(),
-        acknowledge(0),
-        file_open(2, r"host:\xboxromw2d.bin"),
-        acknowledge(1),
-        file_open(4, XAM),
-        acknowledge(2),
-        kernel_end(6),
-        kernel_end(6),
-        acknowledge(3),
+fn outcomes_of_running_console() -> Vec<(usize, Outcome)> {
+    vec![
+        not_mapped(0),
+        served(0, XAM),
+        (0, Outcome::Continued),
+        not_mapped(1),
+        served(1, KERNEL),
+        served(2, XAM),
     ]
 }
 
 #[test]
 fn second_stage_at_another_address() {
-    let mut host = Host::new();
-
-    host.receive(FIRST_STAGE, first_stage());
-    host.receive(SECOND_STAGE, [beacon(), beacon(), kernel_start()]);
-    host.receive(FIRST_STAGE, [kernel_end(6)]);
-    host.receive(
-        SECOND_STAGE,
-        [
-            kernel_start(),
-            acknowledge(0),
-            beacon(),
-            file_open(2, XAM),
-            acknowledge(1),
-            file_read(4, 1),
-            acknowledge(2),
-            file_read(6, 2),
-            acknowledge(3),
-            file_close(8, 2),
-            acknowledge(4),
-        ],
+    let console = Console::new(
+        CONSOLE,
+        [first_stage(APIPA, Duration::ZERO), second_stage(DHCP, [])],
     );
+    let run = Run::new(vec![console], Faults::default());
 
-    insta::assert_snapshot!(host.transcript());
-}
-
-/// At the same address the session goes on: the numbers of the host
-/// continue, and the file of the first kernel stays open.
-#[test]
-fn second_stage_at_the_same_address() {
-    let mut host = Host::new();
-
-    host.receive(FIRST_STAGE, first_stage());
-    host.receive(
-        FIRST_STAGE,
-        [
-            beacon(),
-            beacon(),
-            kernel_start(),
-            kernel_start(),
-            acknowledge(4),
-            file_open(2, XAM),
-            acknowledge(5),
-            file_read(4, 2),
-            acknowledge(6),
-        ],
-    );
-
-    insta::assert_snapshot!(host.transcript());
+    insta::assert_snapshot!(run.transcript());
 }
 
 #[test]
-fn running_target_is_not_replaced() {
-    let mut host = Host::new();
+fn every_start_is_served() {
+    let run = Run::new(vec![crashing_console()], Faults::default());
+    assert_eq!(run.outcomes(0), outcomes_of_crashing_console());
 
-    host.receive(FIRST_STAGE, [kernel_start(), acknowledge(0)]);
-    host.receive(SECOND_STAGE, [beacon(), kernel_start()]);
-
-    assert!(!host.transcript().contains(&format!("-> {SECOND_STAGE}")));
+    let run = Run::new(vec![console_at_one_address()], Faults::default());
+    assert_eq!(run.outcomes(0), outcomes_of_console_at_one_address());
 }
 
-/// Only the load of a kernel image from the debugger's port moves the target.
-#[test]
-fn other_packets_do_not_move_the_target() {
-    let mut host = Host::new();
+/// A console, the time at which the host starts, and what its kernels get.
+struct Case {
+    console: fn() -> Console,
+    started: Duration,
+    expected: Vec<(usize, Outcome)>,
+}
 
-    host.receive(FIRST_STAGE, first_stage());
-    host.receive("192.168.1.24:50001", [kernel_start()]);
-    host.receive(
-        SECOND_STAGE,
+impl Case {
+    fn all() -> [Self; 4] {
         [
-            data(PacketType(0), 0, &[]),
-            data(PacketType::STATE_CHANGE, 0, &[]),
-            data(PacketType::DEBUG_IO, 0, &[0; 0x10]),
-            file_open(0, XAM),
-            state_change(0, "xam.xex", 0x815f_0000, 0x1000, false),
-            kernel_end(0),
+            Self {
+                console: crashing_console,
+                started: Duration::ZERO,
+                expected: outcomes_of_crashing_console(),
+            },
+            Self {
+                console: console_at_one_address,
+                started: Duration::ZERO,
+                expected: outcomes_of_console_at_one_address(),
+            },
+            Self {
+                console: quick_console,
+                started: Duration::ZERO,
+                expected: outcomes_of_quick_console(),
+            },
+            Self {
+                console: running_console,
+                started: seconds(40),
+                expected: outcomes_of_running_console(),
+            },
+        ]
+    }
+
+    fn run(&self, faults: Faults) -> Run {
+        Run::started_at(self.started, vec![(self.console)()], faults)
+    }
+}
+
+/// Runs every case with the faults that `make` returns for the index of each
+/// datagram.
+fn sweep(make: impl Fn(usize) -> Faults) {
+    for case in Case::all() {
+        let datagrams = case.run(Faults::default()).datagrams();
+
+        for index in 0..datagrams {
+            let run = case.run(make(index));
+            assert!(
+                run.outcomes(0) == case.expected,
+                "datagram {index} of {datagrams}\n{}",
+                run.transcript()
+            );
+        }
+    }
+}
+
+#[test]
+fn lost_datagrams_are_repeated() {
+    sweep(|index| Faults {
+        lost: vec![index],
+        ..Faults::default()
+    });
+    sweep(|index| Faults {
+        lost: vec![index, index + 1, index + 2],
+        ..Faults::default()
+    });
+}
+
+#[test]
+fn copies_do_not_disturb() {
+    for delay in [0, 1, 700] {
+        sweep(|index| Faults {
+            doubled: vec![(index, Duration::from_millis(delay))],
+            ..Faults::default()
+        });
+    }
+}
+
+/// Packets that arrive when the next kernel runs.
+#[test]
+fn packets_of_an_earlier_kernel_do_not_disturb() {
+    for delay in [9, 25] {
+        sweep(|index| Faults {
+            doubled: vec![(index, seconds(delay))],
+            ..Faults::default()
+        });
+    }
+}
+
+/// Asserts that every kernel got its files except the one in which a fault
+/// occurred.
+fn assert_others_served(run: &Run, expected: &[(usize, Outcome)], fault: usize) {
+    let of_boot = |outcomes: &[(usize, Outcome)], boot: usize| -> Vec<Outcome> {
+        outcomes
+            .iter()
+            .filter(|(of, _)| *of == boot)
+            .map(|(_, outcome)| outcome.clone())
+            .collect()
+    };
+    let outcomes = run.outcomes(0);
+    let differing = (0..4)
+        .filter(|&boot| of_boot(&outcomes, boot) != of_boot(expected, boot))
+        .count();
+
+    assert!(
+        differing <= 1,
+        "datagram {fault}\n{outcomes:?}\n{}",
+        run.transcript()
+    );
+}
+
+/// The kernel ends without an announcement at each of its datagrams.
+#[test]
+fn next_kernel_is_served_after_a_reset_in_any_state() {
+    for case in Case::all() {
+        let heard = case.run(Faults::default()).world.lock().unwrap().consoles[0].heard();
+
+        for index in heard {
+            let run = case.run(Faults {
+                cut: Some(index),
+                ..Faults::default()
+            });
+            assert_others_served(&run, &case.expected, index);
+        }
+    }
+}
+
+/// The network fails for longer than the kernel repeats a message. The kernel
+/// gives up the debugger and comes back.
+#[test]
+fn next_kernel_is_served_after_an_outage_in_any_state() {
+    for case in Case::all() {
+        let datagrams = case.run(Faults::default()).datagrams();
+
+        for index in 0..datagrams {
+            let run = case.run(Faults {
+                outage: Some((index, Duration::from_millis(2500))),
+                ..Faults::default()
+            });
+            assert_others_served(&run, &case.expected, index);
+        }
+    }
+}
+
+/// The network is away for longer than the host repeats a packet. A kernel
+/// that waits for the host gets its answer when the network comes back.
+#[test]
+fn waiting_kernel_is_served_after_a_long_outage() {
+    for case in Case::all() {
+        let datagrams = case.run(Faults::default()).datagrams();
+
+        // The first datagram discovers the target.
+        for (index, length) in
+            (1..datagrams).flat_map(|index| [13, 30, 120].map(|length| (index, seconds(length))))
+        {
+            let run = case.run(Faults {
+                outage: Some((index, length)),
+                ..Faults::default()
+            });
+            let outcomes = run.outcomes(0);
+            let world = run.world.lock().unwrap();
+            let console = &world.consoles[0];
+
+            for &(boot, _) in &console.started {
+                let of_boot = |outcomes: &[(usize, Outcome)]| -> Vec<Outcome> {
+                    outcomes
+                        .iter()
+                        .filter(|(of, _)| *of == boot)
+                        .map(|(_, outcome)| outcome.clone())
+                        .collect()
+                };
+                assert!(
+                    console.gave_up.contains(&boot)
+                        || of_boot(&outcomes) == of_boot(&case.expected),
+                    "boot {boot}, {length:?} from datagram {index}\n{}",
+                    world.transcript()
+                );
+            }
+        }
+    }
+}
+
+/// Datagrams from the second start of a kernel on.
+fn after_second_start(transcript: &str) -> impl Iterator<Item = &str> {
+    transcript
+        .lines()
+        .filter(|line| line.contains("->") || line.contains("<-"))
+        .skip_while(|line| !line.contains("xboxkrnl.exe"))
+        .skip(1)
+        .skip_while(|line| !line.contains("xboxkrnl.exe"))
+}
+
+/// The load of an image that a kernel begins with. Two beacons, the first
+/// load and the acknowledgement of the host's answer come before it.
+const LAST_OF_FAILED_LOAD: usize = 4;
+
+/// A kernel that ends in the load of an image, and the next one at the same
+/// address.
+fn failed_load() -> Arc<Mutex<World>> {
+    let console = Console::new(
+        CONSOLE,
+        [
+            boot(DHCP, Duration::ZERO, [Step::Load("dash.xex")]),
+            boot(DHCP, Duration::ZERO, [Step::Load("xam.xex")]),
         ],
     );
+    let faults = Faults {
+        cut: Some(LAST_OF_FAILED_LOAD),
+        ..Faults::default()
+    };
 
-    assert!(!host.transcript().contains("-> 192.168.1.24"));
+    Arc::new(Mutex::new(World::new(vec![console], faults)))
+}
+
+/// The answer to the load of the first kernel is not acknowledged and due
+/// again when the next kernel waits in its first load.
+#[test]
+fn starting_kernel_gets_no_packet_of_the_earlier_session() {
+    let world = failed_load();
+    let mut client = KdClient::new(SimulatedTransport::discover(
+        Arc::clone(&world),
+        Duration::ZERO,
+    ));
+    client.follow_target();
+    client.service(seconds(30)).unwrap();
+
+    let transcript = world.lock().unwrap().transcript();
+    assert!(transcript.contains("dash.xex"), "{transcript}");
+    let first_continue = after_second_start(&transcript)
+        .find(|line| line.contains("Continue"))
+        .unwrap();
+    assert!(
+        first_continue.contains("PacketId(0x80000000)"),
+        "{transcript}"
+    );
+}
+
+/// A request for the stop of the first kernel does not reach the next one.
+#[test]
+fn stop_ends_when_the_next_kernel_starts() {
+    let world = failed_load();
+    let mut client = KdClient::new(SimulatedTransport::discover(
+        Arc::clone(&world),
+        Duration::ZERO,
+    ));
+    client.follow_target();
+    client.set_hold_loads(vec!["dash.xex".to_owned()]);
+    assert!(client.wait_for_stop(seconds(30)).unwrap());
+
+    while after_second_start(&world.lock().unwrap().transcript())
+        .next()
+        .is_none()
+    {
+        assert!(client.stop().is_some());
+        client.service(Duration::from_millis(1)).unwrap();
+    }
+
+    let error = client.write_memory(0x8004_0000, &[0; 4]).unwrap_err();
+    assert!(matches!(error, KdError::NotStopped), "{error:?}");
+}
+
+/// The first packet of a kernel is lost each time, and the kernel goes on
+/// without a debugger until the host answers its beacon.
+#[test]
+fn unheard_start_is_served() {
+    for lost_start in 0..4 {
+        let faults = Faults {
+            lost_start: Some(lost_start),
+            ..Faults::default()
+        };
+        let without_first_file = |expected: Vec<(usize, Outcome)>| -> Vec<(usize, Outcome)> {
+            // The kernel requests this one at once, before a beacon.
+            expected
+                .into_iter()
+                .filter(|outcome| *outcome != not_mapped(lost_start))
+                .collect()
+        };
+
+        for (console, expected) in [
+            (crashing_console(), outcomes_of_crashing_console()),
+            (
+                console_at_one_address(),
+                outcomes_of_console_at_one_address(),
+            ),
+        ] {
+            let run = Run::new(vec![console], faults.clone());
+            assert!(
+                without_first_file(run.outcomes(0)) == without_first_file(expected),
+                "start {lost_start}\n{}",
+                run.transcript()
+            );
+        }
+    }
+}
+
+/// The first kernel dies in its first load, and the first packet of the next
+/// one is lost.
+#[test]
+fn unheard_start_after_a_failed_one_is_served() {
+    // Two beacons come first.
+    const FIRST_LOAD: usize = 2;
+
+    let run = Run::new(
+        vec![crashing_console()],
+        Faults {
+            cut: Some(FIRST_LOAD),
+            lost_start: Some(1),
+            ..Faults::default()
+        },
+    );
+
+    assert_eq!(run.outcomes(0), outcomes_of_crashing_console()[2..]);
+}
+
+/// The host starts while a kernel runs, which ends without an announcement.
+/// The host has not learned which console it is.
+#[test]
+fn reset_after_attaching_is_served() {
+    for (first, second) in [(APIPA, DHCP), (DHCP, DHCP)] {
+        // The next kernel starts before and after the old one counts as gone.
+        for delay in [0, 30] {
+            let console = Console::new(
+                CONSOLE,
+                [
+                    boot(first, Duration::ZERO, [Step::Run(seconds(60)), Step::Reset]),
+                    first_stage(second, seconds(delay)),
+                ],
+            );
+            let run = Run::started_at(seconds(40), vec![console], Faults::default());
+
+            assert_eq!(run.outcomes(0), [not_mapped(1), served(1, KERNEL)]);
+        }
+    }
+}
+
+/// The host learns the numbers of a kernel that it did not see start by a
+/// reset. The kernel then repeats its stop, which is not another one.
+#[test]
+fn fault_after_attaching_is_continued_once() {
+    let run = |faults| Run::started_at(seconds(40), vec![running_console()], faults);
+    let datagrams = run(Faults::default()).datagrams();
+
+    for lost in 0..=datagrams {
+        let transcript = run(Faults {
+            lost: vec![lost],
+            ..Faults::default()
+        })
+        .transcript();
+        // A repeated continue has the same id.
+        let continues: BTreeSet<&str> = transcript
+            .lines()
+            .skip_while(|line| !line.contains("Reset"))
+            .take_while(|line| !line.contains("Dump: Collecting"))
+            .filter(|line| line.contains("Continue"))
+            .collect();
+
+        assert_eq!(continues.len(), 1, "datagram {lost}\n{transcript}");
+    }
+}
+
+/// Another console starts at any time, also while the served one restarts.
+#[test]
+fn other_console_is_not_served() {
+    for delay in 1..140 {
+        let other = Console::new(
+            OTHER_CONSOLE,
+            [
+                first_stage("192.168.1.30:50000", seconds(delay)),
+                second_stage("192.168.1.31:50000", crash()),
+                first_stage("192.168.1.30:50000", COLD_BOOT),
+            ],
+        );
+        let run = Run::new(vec![crashing_console(), other], Faults::default());
+
+        assert!(
+            run.outcomes(0) == outcomes_of_crashing_console(),
+            "delay {delay}\n{}",
+            run.transcript()
+        );
+        assert!(
+            run.outcomes(1)
+                .iter()
+                .all(|(_, outcome)| matches!(outcome, Outcome::NotServed { .. })),
+            "delay {delay}\n{}",
+            run.transcript()
+        );
+    }
+}
+
+/// The other console ran before the host, so its start was not heard. It
+/// prints while the served console restarts.
+#[test]
+fn running_console_is_not_served() {
+    let steps = (0..60).flat_map(|_| {
+        [
+            Step::Run(seconds(4)),
+            Step::Print("another console\n"),
+            Step::Fetch(XAM),
+        ]
+    });
+    let other = Console::new(
+        OTHER_CONSOLE,
+        [boot("192.168.1.30:50000", seconds(1), steps)],
+    );
+    let run = Run::started_at(
+        seconds(40),
+        vec![running_console(), other],
+        Faults::default(),
+    );
+
+    assert_eq!(run.outcomes(0), outcomes_of_running_console());
+    assert_eq!(run.sent_to("192.168.1.30:50000"), 0);
+}
+
+/// The other console gets the address that the served one had.
+#[test]
+fn other_console_at_the_address_of_the_target_is_not_served() {
+    let console = Console::new(
+        CONSOLE,
+        [
+            boot(DHCP, Duration::ZERO, [Step::Fetch(KERNEL), Step::Reset]),
+            first_stage(APIPA, seconds(60)),
+        ],
+    );
+    let other = Boot {
+        delay: seconds(20),
+        ..second_stage(DHCP, [Step::Fetch(KERNEL)])
+    };
+    let run = Run::new(
+        vec![console, Console::new(OTHER_CONSOLE, [other])],
+        Faults::default(),
+    );
+
+    assert_eq!(
+        run.outcomes(0),
+        [served(0, KERNEL), not_mapped(1), served(1, KERNEL)]
+    );
+    assert!(
+        run.outcomes(1)
+            .iter()
+            .all(|(_, outcome)| matches!(outcome, Outcome::NotServed { .. })),
+        "{}",
+        run.transcript()
+    );
+}
+
+/// The answer to the last load of the target is not acknowledged when the
+/// other console gets the address.
+#[test]
+fn other_console_gets_no_packet_of_the_session() {
+    let other = first_stage(DHCP, seconds(6));
+    let run = Run::new(
+        vec![
+            Console::new(
+                CONSOLE,
+                [
+                    boot(DHCP, Duration::ZERO, [Step::Load("dash.xex")]),
+                    first_stage(APIPA, seconds(60)),
+                ],
+            ),
+            Console::new(OTHER_CONSOLE, [other]),
+        ],
+        Faults {
+            cut: Some(LAST_OF_FAILED_LOAD),
+            ..Faults::default()
+        },
+    );
+
+    let transcript = run.transcript();
+    assert!(transcript.contains("dash.xex"), "{transcript}");
+    assert!(
+        after_second_start(&transcript).all(|line| !line.contains(&format!("-> {DHCP}"))),
+        "{transcript}"
+    );
+    assert_eq!(run.outcomes(0), [not_mapped(1), served(1, KERNEL)]);
+}
+
+/// The host cannot tell whether the second kernel is of the same console.
+#[test]
+fn unidentified_console_is_not_followed() {
+    for (console, address) in [
+        (crashing_console().unknown(), DHCP),
+        (console_at_one_address().unknown(), APIPA),
+    ] {
+        let run = Run::new(vec![console], Faults::default());
+        let expected = match address {
+            DHCP => outcomes_of_crashing_console()[..2].to_vec(),
+            _ => outcomes_of_console_at_one_address(),
+        };
+
+        let served: Vec<_> = run.outcomes(0).into_iter().take(expected.len()).collect();
+        assert_eq!(served, expected);
+        assert_eq!(run.sent_to(address), 0);
+    }
+}
+
+/// A machine with the hardware address of the console starts like a kernel
+/// while the console runs.
+#[test]
+fn forged_console_waits_while_the_target_runs() {
+    let steps = (0..40).flat_map(|_| [Step::Run(seconds(3)), Step::Fetch(XAM)]);
+    let console = Console::new(CONSOLE, [boot(DHCP, Duration::ZERO, steps)]);
+    let forged = Console::new(CONSOLE, [first_stage(APIPA, seconds(20))]);
+    let world = Arc::new(Mutex::new(World::new(
+        vec![console, forged],
+        Faults::default(),
+    )));
+    let mut client = KdClient::new(SimulatedTransport::discover(
+        Arc::clone(&world),
+        Duration::ZERO,
+    ));
+    client.follow_target();
+    client.service(seconds(120)).unwrap();
+
+    let world = world.lock().unwrap();
+    let forged: SocketAddr = APIPA.parse().unwrap();
+    let sent = world
+        .exchanged
+        .iter()
+        .filter(|exchanged| exchanged.direction == Direction::Sent && exchanged.peer == forged)
+        .count();
+    assert_eq!(sent, 1, "{}", world.transcript());
+    assert!(world.consoles[1].outcomes.is_empty());
+}
+
+/// The console loses its power for good at each of its datagrams.
+#[test]
+fn host_is_quiet_when_nothing_answers() {
+    let console = || Console::new(CONSOLE, [first_stage(APIPA, Duration::ZERO)]);
+    let datagrams = Run::new(vec![console()], Faults::default()).datagrams();
+
+    for index in 0..datagrams {
+        let run = Run::new(
+            vec![console()],
+            Faults {
+                cut: Some(index),
+                ..Faults::default()
+            },
+        );
+        let world = run.world.lock().unwrap();
+        if world.consoles[0].is_running() {
+            continue;
+        }
+
+        let last = world
+            .exchanged
+            .iter()
+            .rfind(|exchanged| exchanged.direction == Direction::Received)
+            .unwrap()
+            .at;
+        assert!(
+            world.exchanged.last().unwrap().at <= last + seconds(11),
+            "datagram {index}"
+        );
+        // Two waits for each second, and one for each datagram.
+        assert!(world.receives as u64 <= 2 * world.elapsed().as_secs() + 2 * datagrams as u64);
+    }
 }
 
 #[test]
 fn fixed_target_stays() {
-    let mut host = Host::with_fixed_target();
+    let run = Run::with_fixed_target(vec![Console::new(
+        CONSOLE,
+        [first_stage(APIPA, Duration::ZERO), second_stage(DHCP, [])],
+    )]);
 
-    host.receive(FIRST_STAGE, first_stage());
-    host.receive(SECOND_STAGE, [kernel_start()]);
-
-    assert!(!host.transcript().contains(&format!("-> {SECOND_STAGE}")));
+    assert_eq!(run.sent_to(DHCP), 0);
+    assert_eq!(run.outcomes(0)[1], served(0, KERNEL));
 }

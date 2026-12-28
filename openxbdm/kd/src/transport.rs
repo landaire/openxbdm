@@ -11,16 +11,22 @@ use std::time::Instant;
 use openxbdm_kd_core::packet::Datagram;
 use openxbdm_kd_core::packet::MAX_DATAGRAM_LEN;
 
+use crate::hardware_address::HardwareAddress;
+
+/// Delay after an error that can return at once and repeatedly.
+const TRANSIENT_ERROR_DELAY: Duration = Duration::from_millis(100);
+
 /// UDP port of the host and the target in the stock kdnet settings.
 pub const DEFAULT_PORT: u16 = 50000;
 
-/// Blocking datagram exchange with one target.
+/// Blocking datagram exchange with one target, and the clock that times it.
 pub trait DatagramTransport {
     fn target(&self) -> SocketAddr;
 
     fn set_target(&mut self, address: SocketAddr);
 
-    fn send(&mut self, datagram: &[u8]) -> io::Result<()>;
+    /// A datagram that the network does not take is lost, not an error.
+    fn send_to(&mut self, datagram: &[u8], address: SocketAddr) -> io::Result<()>;
 
     /// Waits up to `timeout` for a datagram from any peer. Returns its length
     /// and source, or `None` when the timeout elapsed.
@@ -29,6 +35,14 @@ pub trait DatagramTransport {
         buffer: &mut [u8],
         timeout: Duration,
     ) -> io::Result<Option<(usize, SocketAddr)>>;
+
+    /// The hardware address of the machine at `address`, if it is known and on
+    /// the local network.
+    fn hardware_address(&self, address: SocketAddr) -> Option<HardwareAddress>;
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 /// UDP transport bound to the host port from the kdnet settings.
@@ -38,13 +52,19 @@ pub trait DatagramTransport {
 pub struct UdpTransport {
     socket: UdpSocket,
     target: SocketAddr,
+    /// The datagram that discovered the target, until it is received.
+    discovered: Option<Vec<u8>>,
 }
 
 impl UdpTransport {
     pub fn bind(local: SocketAddr, target: SocketAddr) -> io::Result<Self> {
         let socket = UdpSocket::bind(local)?;
 
-        Ok(Self { socket, target })
+        Ok(Self {
+            socket,
+            target,
+            discovered: None,
+        })
     }
 
     /// Binds `local` and waits for a beacon or packet to learn the target
@@ -68,6 +88,10 @@ impl UdpTransport {
             let (length, source) = match socket.recv_from(&mut buffer) {
                 Ok(received) => received,
                 Err(error) if is_timeout(&error) => continue,
+                Err(error) if is_transient(&error) => {
+                    std::thread::sleep(TRANSIENT_ERROR_DELAY);
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
 
@@ -76,6 +100,7 @@ impl UdpTransport {
                 return Ok(Self {
                     socket,
                     target: source,
+                    discovered: Some(buffer[..length].to_vec()),
                 });
             }
         }
@@ -91,8 +116,15 @@ impl DatagramTransport for UdpTransport {
         self.target = address;
     }
 
-    fn send(&mut self, datagram: &[u8]) -> io::Result<()> {
-        self.socket.send_to(datagram, self.target).map(|_| ())
+    fn send_to(&mut self, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
+        match self.socket.send_to(datagram, address) {
+            Ok(_) => Ok(()),
+            Err(error) if is_transient(&error) => {
+                tracing::debug!(%error, %address, "datagram not sent");
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn recv(
@@ -100,12 +132,31 @@ impl DatagramTransport for UdpTransport {
         buffer: &mut [u8],
         timeout: Duration,
     ) -> io::Result<Option<(usize, SocketAddr)>> {
+        if let Some(datagram) = self.discovered.take() {
+            buffer[..datagram.len()].copy_from_slice(&datagram);
+            return Ok(Some((datagram.len(), self.target)));
+        }
+
+        // The socket refuses a zero timeout.
+        if timeout.is_zero() {
+            return Ok(None);
+        }
+
         self.socket.set_read_timeout(Some(timeout))?;
         match self.socket.recv_from(buffer) {
             Ok(received) => Ok(Some(received)),
             Err(error) if is_timeout(&error) => Ok(None),
+            Err(error) if is_transient(&error) => {
+                tracing::debug!(%error, "no datagram");
+                std::thread::sleep(timeout.min(TRANSIENT_ERROR_DELAY));
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
+    }
+
+    fn hardware_address(&self, address: SocketAddr) -> Option<HardwareAddress> {
+        HardwareAddress::of(address.ip())
     }
 }
 
@@ -117,5 +168,19 @@ fn is_timeout(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+/// Errors of a network whose target restarts: the link of a console that is
+/// connected directly goes down, and Windows reports a closed port at the
+/// next receive.
+fn is_transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
     )
 }

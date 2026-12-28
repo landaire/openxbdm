@@ -1,5 +1,7 @@
 //! Standard output reports of notifications, stops, registers and memory.
 
+use std::io::Write;
+
 use openxbdm_kd_core::context::Context;
 use openxbdm_kd_core::context::Gpr;
 use rootcause::Report;
@@ -14,7 +16,12 @@ use crate::transport::UdpTransport;
 
 pub fn print_notification(notification: Notification<'_>) {
     match notification {
-        Notification::Print(text) => print!("{}", String::from_utf8_lossy(text)),
+        Notification::Print(text) => {
+            print!("{}", String::from_utf8_lossy(text));
+            // Text without a line end stays buffered otherwise. An error
+            // shows at the next line.
+            let _ = std::io::stdout().flush();
+        }
         Notification::Prompt(text) => {
             println!("prompt (answered empty): {}", String::from_utf8_lossy(text))
         }
@@ -53,8 +60,17 @@ pub fn print_notification(notification: Notification<'_>) {
         }
         // Beacons only confirm the kernel is alive.
         Notification::Beacon(_) => {}
-        Notification::TargetMoved(address) => {
+        Notification::TargetRestarted(address) => {
             println!("target restarted at {address}, new session")
+        }
+        Notification::OtherConsole(address) => {
+            println!("another console started at {address}; it is not served")
+        }
+        Notification::UnidentifiedConsole(address) => {
+            println!(
+                "a console started at {address}; it is not served, because its hardware address \
+                 or that of the target is not known (use --target to serve one address)"
+            )
         }
     }
 }

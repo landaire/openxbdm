@@ -3,6 +3,8 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
+use std::time::Duration;
+use std::time::Instant;
 
 use openxbdm_kd_core::debug_io;
 use openxbdm_kd_core::debug_io::DebugIo;
@@ -20,12 +22,14 @@ use openxbdm_kd_core::packet::Beacon;
 use openxbdm_kd_core::packet::HEADER_LEN;
 use openxbdm_kd_core::packet::PacketType;
 use openxbdm_kd_core::session::Event;
+use openxbdm_kd_core::session::Sequence;
 use openxbdm_kd_core::session::Session;
 use openxbdm_kd_core::state_change::NewState;
 use openxbdm_kd_core::state_change::StateBody;
 use openxbdm_kd_core::state_change::StateChange;
 
 use crate::error::KdError;
+use crate::follow::Refusal;
 use crate::host_files::HostFiles;
 use crate::stop::StopImage;
 use crate::stop::StopReport;
@@ -55,8 +59,14 @@ pub enum Notification<'a> {
         bytes_served: u64,
     },
     Beacon(Beacon),
-    /// The next kernel runs at another address, and a session with it began.
-    TargetMoved(SocketAddr),
+    /// Another kernel runs on the console, at this address, and a session
+    /// with it began.
+    TargetRestarted(SocketAddr),
+    /// Another console started at this address. It is not served.
+    OtherConsole(SocketAddr),
+    /// A console started at this address, and nothing shows that it is the
+    /// target. It is not served.
+    UnidentifiedConsole(SocketAddr),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -112,10 +122,12 @@ pub(crate) struct Outbox {
 
 pub(crate) struct Link {
     pub(crate) session: Session,
-    /// The kernel announced its end and sent nothing new since.
+    address: SocketAddr,
+    /// Counts the kernels that a session began with.
+    pub(crate) kernels: u64,
+    /// The kernel announced its end. Threads that still run can print later.
     pub(crate) ended: bool,
     pub(crate) stop: Option<StopReport>,
-    pub(crate) synchronized: bool,
 
     pub(crate) notify: Option<NotifyFn>,
 
@@ -129,20 +141,24 @@ pub(crate) struct Link {
     /// a new load. The repeat carries the registers of that moment, so only
     /// the processor, program counter and image identify it.
     pub(crate) held_reports: Vec<HeldLoad>,
+    /// The last kernel that was not served, and when it was heard.
+    refused: Option<(SocketAddr, Instant)>,
     file_data: Box<[u8; MAX_READ_LEN]>,
 }
 
 impl Link {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(address: SocketAddr) -> Self {
         Self {
             session: Session::new(),
+            address,
+            kernels: 1,
             ended: false,
             stop: None,
-            synchronized: false,
             notify: None,
             files: HostFiles::default(),
             hold_loads: Vec::new(),
             held_reports: Vec::new(),
+            refused: None,
             file_data: Box::new([0; MAX_READ_LEN]),
         }
     }
@@ -171,29 +187,62 @@ impl Link {
         self.send_data(PacketType::MANIPULATE, &[&header, data], outbox)
     }
 
-    fn notify(&mut self, notification: Notification<'_>) {
+    pub(crate) fn notify(&mut self, notification: Notification<'_>) {
         emit(&mut self.notify, notification);
     }
 
-    /// Begins a session with the next kernel, which runs at `address`. The
-    /// file mappings and the held image names stay.
+    /// Continues with the next kernel, at `address`.
     pub(crate) fn begin_session(&mut self, address: SocketAddr) {
         self.session = Session::new();
+        self.address = address;
+        self.kernel_restarted();
+    }
+
+    /// The target is gone, and nothing more is sent to it.
+    pub(crate) fn end_session(&mut self) {
+        self.session = Session::new();
+        self.stop = None;
+        self.ended = true;
+    }
+
+    /// Reports a kernel that is not served, once for the copies of its first
+    /// packet.
+    pub(crate) fn refuse(&mut self, address: SocketAddr, refusal: Refusal, now: Instant) {
+        /// Longer than the time between two copies.
+        const SAME_START: Duration = Duration::from_secs(3);
+
+        let is_copy = self.refused.is_some_and(|(refused, at)| {
+            refused == address && now.saturating_duration_since(at) < SAME_START
+        });
+        self.refused = Some((address, now));
+
+        if !is_copy {
+            self.notify(match refusal {
+                Refusal::OtherConsole => Notification::OtherConsole(address),
+                Refusal::Unidentified => Notification::UnidentifiedConsole(address),
+            });
+        }
+    }
+
+    /// Forgets the state of the previous kernel. The file mappings and the
+    /// held image names stay.
+    fn kernel_restarted(&mut self) {
+        self.kernels += 1;
         self.ended = false;
         self.stop = None;
-        self.synchronized = false;
         self.held_reports.clear();
         self.files.close_all();
 
-        self.notify(Notification::TargetMoved(address));
+        self.notify(Notification::TargetRestarted(self.address));
     }
 
     pub(crate) fn handle_datagram(
         &mut self,
         datagram: &[u8],
+        now: Duration,
         outbox: &mut Outbox,
     ) -> Result<Option<Incoming>, KdError> {
-        let received = match self.session.receive(datagram) {
+        let received = match self.session.receive(datagram, now) {
             Ok(received) => received,
             Err(error) => {
                 tracing::warn!(%error, length = datagram.len(), "undecodable datagram");
@@ -202,23 +251,38 @@ impl Link {
         };
 
         outbox.control = received.reply;
-        if matches!(received.event, Event::Data(_)) {
-            self.ended = false;
-        }
 
         match received.event {
-            Event::Data(packet) => match Message::decode(&packet) {
-                Ok(Message::Manipulate(_)) => {
-                    Ok(Some(Incoming::Reply(OwnedReply::new(packet.payload())?)))
+            Event::Data {
+                packet: _,
+                sequence: Sequence::RepeatedStop,
+            } => {
+                outbox.outstanding = true;
+                Ok(None)
+            }
+            Event::Data { packet, sequence } => {
+                if sequence == Sequence::NewKernel {
+                    self.kernel_restarted();
                 }
-                Ok(message) => self.handle_message(message, outbox),
-                Err(error) => {
-                    tracing::warn!(%error, packet_type = ?packet.packet_type(), "undecodable message");
-                    Ok(None)
+
+                match Message::decode(&packet) {
+                    Ok(Message::Manipulate(_)) => {
+                        Ok(Some(Incoming::Reply(OwnedReply::new(packet.payload())?)))
+                    }
+                    Ok(message) => self.handle_message(message, outbox),
+                    Err(error) => {
+                        tracing::warn!(%error, packet_type = ?packet.packet_type(), "undecodable message");
+                        Ok(None)
+                    }
                 }
-            },
+            }
             Event::Duplicate(id) => {
                 tracing::trace!(?id, "duplicate");
+                outbox.outstanding = self.session.outstanding().is_some();
+                Ok(None)
+            }
+            Event::OutOfOrder(id) => {
+                tracing::debug!(?id, "packet out of order");
                 Ok(None)
             }
             Event::Corrupt(error) => {
@@ -239,7 +303,6 @@ impl Link {
             }
             Event::Reset { target_next_id } => {
                 tracing::debug!(?target_next_id, "reset");
-                self.synchronized = true;
                 Ok(None)
             }
             Event::Beacon(beacon) => {
@@ -300,7 +363,7 @@ impl Link {
             return Ok(Some(Incoming::Stopped));
         };
 
-        self.ended = symbols.is_kernel_end();
+        self.ended |= symbols.is_kernel_end();
         let held = !symbols.unload && self.holds(change.path);
         let report = held.then(|| StopReport::from_state_change(&change));
 
@@ -347,14 +410,6 @@ impl Link {
         request: FileIoRequest<'_>,
         outbox: &mut Outbox,
     ) -> Result<Option<Incoming>, KdError> {
-        // The kernel sends a new file request only after it consumed the
-        // host's previous packet, so a packet still outstanding lost only
-        // its acknowledgement. Retransmitting it would answer this request.
-        if let Some(id) = self.session.outstanding() {
-            tracing::debug!(?id, "outstanding packet consumed without acknowledgement");
-            self.session.abandon();
-        }
-
         let closing = match &request {
             FileIoRequest::Close(close) => self
                 .files

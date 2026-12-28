@@ -73,6 +73,20 @@ Receive (0x801ba588), send (0x801ba848):
 - Debugger present (bit 0x100) is set by any received datagram and by an
   acknowledgement. Without it, stops send their state change once and do not
   wait.
+- The poll of a running kernel reads one datagram and ignores everything but
+  a break-in, but the datagram sets debugger present. Beacons go on without
+  the flag, so a host that answers each beacon brings back a kernel that gave
+  up. `openxbdm-kd` answers with an acknowledgement of id 0xffffffff, which no
+  packet of the kernel has.
+- The kernel's id advances only with an acknowledgement, so its next packet
+  has the last id (the message before was given up) or the one after it. A
+  packet with id 0 comes from a kernel that no host has answered.
+- A new message shows that the kernel read the host's last packet, also when
+  the acknowledgement was lost: it sends none while it waits for the host.
+- After a reset or a resend request in the stop loop the kernel sends its
+  state change again under the next id (0x801b7138). This is not another
+  stop. A second continue for it is never read, or is taken as the answer to
+  a later stop.
 
 ## Restart
 
@@ -84,6 +98,19 @@ Receive (0x801ba588), send (0x801ba848):
   development kit the first kernel used 169.254.59.246 and the second
   192.168.1.24. The kernel takes an APIPA address when DHCP does not answer
   it.
+- After the network setup the kernel sends two beacons, then the first
+  packet 5 s later in an emulator, without receiving in between.
+- Threads that still run can print after the announced end.
+- A kernel that ends by a crash, by a loss of power, or while the
+  debugger-present flag is clear does not announce its end.
+- A kernel that did not get the host's Ethernet address in its network setup
+  (0x801b87c8) sends to address 0 and does not hear the host. No host can
+  serve this start.
+- The kernel reads its kdnet settings from the flash window at physical
+  address 0xc8000080 (0x80 bytes, first bytes ca 4a, own Ethernet address at
+  +0x18). All kernels of a console use this Ethernet address, and each asks
+  for the host's with ARP before its first datagram, so the ARP table of the
+  host has it. `openxbdm-kd host` recognizes the console by it.
 - Silence does not show that a kernel ended: a busy one sent nothing for 41 s
   in an emulator.
 
@@ -308,8 +335,7 @@ stop persists.
   request is never abandoned once acknowledged.
 - A file reply is accepted whatever its packet id, so a stale host packet
   retransmitted after a lost acknowledgement would be taken as the answer
-  to the next request. The kernel sends a new file request only after
-  consuming the previous reply, so the host drops its outstanding packet
-  when one arrives.
+  to the next request. The host therefore drops its outstanding packet when a
+  new message arrives (Session rules).
 - Breakpoints in the kd poll path (0x801b4990 and its callees) hang the
   transport when stepped through.

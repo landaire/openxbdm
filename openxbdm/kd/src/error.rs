@@ -33,6 +33,8 @@ pub enum KdError {
     },
     #[error("the target is running; this request needs a stopped target")]
     NotStopped,
+    #[error("the target restarted during the request")]
+    TargetRestarted,
     #[error("{api:?} transferred {actual} of {requested} bytes")]
     ShortTransfer {
         api: ApiNumber,

@@ -15,9 +15,12 @@ use openxbdm_kd_core::manipulate::Request;
 use openxbdm_kd_core::manipulate::Version;
 use openxbdm_kd_core::packet::BREAK_IN;
 use openxbdm_kd_core::packet::MAX_DATAGRAM_LEN;
-use openxbdm_kd_core::session::is_kernel_start;
+use openxbdm_kd_core::session::REPEAT_INTERVAL;
 
 use crate::error::KdError;
+use crate::follow::Follower;
+use crate::follow::Handling;
+use crate::follow::Target;
 use crate::host_files::HostFiles;
 use crate::link::Incoming;
 use crate::link::Link;
@@ -25,15 +28,15 @@ use crate::link::NotifyFn;
 use crate::link::Outbox;
 use crate::link::OwnedReply;
 use crate::ops;
+use crate::resend::Resend;
 use crate::step;
 use crate::stop::StopReport;
 use crate::transport::DatagramTransport;
 
-/// Kernel retransmission interval; the host uses the same.
-pub const RETRANSMIT_INTERVAL: Duration = Duration::from_millis(500);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Receives every exchanged datagram with the address of the target.
+/// Receives every exchanged datagram with the address of its peer, and what
+/// other peers send while the client follows the target.
 pub type TraceFn = Box<dyn FnMut(Direction, SocketAddr, &[u8]) + Send>;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -47,8 +50,10 @@ where
     T: DatagramTransport,
 {
     transport: T,
+    began: Instant,
     link: Link,
-    follow_target: bool,
+    resend: Resend,
+    follower: Option<Follower>,
     trace: Option<TraceFn>,
     buffer: Box<[u8; MAX_DATAGRAM_LEN]>,
 }
@@ -58,10 +63,15 @@ where
     T: DatagramTransport,
 {
     pub fn new(transport: T) -> Self {
+        let now = transport.now();
+        let link = Link::new(transport.target());
+
         Self {
             transport,
-            link: Link::new(),
-            follow_target: false,
+            began: now,
+            link,
+            resend: Resend::new(now),
+            follower: None,
             trace: None,
             buffer: Box::new([0; MAX_DATAGRAM_LEN]),
         }
@@ -83,12 +93,12 @@ where
         self.link.hold_loads = names;
     }
 
-    /// Continues with the next kernel at another address after the current
-    /// one announced its end. Each kernel requests its address anew: DHCP may
-    /// answer the second kernel of a boot and not the first, which then used
-    /// an APIPA address.
+    /// Continues with the kernels that the console starts later, also at
+    /// another address, if its hardware address is known. Each kernel requests
+    /// its address anew: DHCP may answer the second kernel of a boot and not
+    /// the first, which then used an APIPA address.
     pub fn follow_target(&mut self) {
-        self.follow_target = true;
+        self.follower = Some(Follower::new(self.transport.now()));
     }
 
     pub fn set_trace(&mut self, trace: TraceFn) {
@@ -105,11 +115,15 @@ where
     }
 
     fn transmit(&mut self, datagram: &[u8]) -> Result<(), KdError> {
+        self.transmit_to(datagram, self.transport.target())
+    }
+
+    fn transmit_to(&mut self, datagram: &[u8], address: SocketAddr) -> Result<(), KdError> {
         if let Some(trace) = self.trace.as_mut() {
-            trace(Direction::Sent, self.transport.target(), datagram);
+            trace(Direction::Sent, address, datagram);
         }
 
-        self.transport.send(datagram)?;
+        self.transport.send_to(datagram, address)?;
 
         Ok(())
     }
@@ -130,6 +144,7 @@ where
         let Self {
             transport,
             link,
+            resend,
             trace,
             ..
         } = self;
@@ -138,10 +153,11 @@ where
             return Ok(());
         };
 
+        resend.sent(transport.now());
         if let Some(trace) = trace.as_mut() {
             trace(Direction::Sent, transport.target(), datagram);
         }
-        transport.send(datagram)?;
+        transport.send_to(datagram, transport.target())?;
 
         Ok(())
     }
@@ -152,141 +168,175 @@ where
         self.transmit(&BREAK_IN)
     }
 
-    /// Receives a datagram from the target. The first packet of the next
-    /// kernel moves the target to its address.
-    fn receive(&mut self, timeout: Duration) -> Result<Option<usize>, KdError> {
-        let deadline = Instant::now() + timeout;
-
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-
-            let Some((length, source)) = self.transport.recv(&mut self.buffer[..], remaining)?
-            else {
-                return Ok(None);
-            };
-            let target = self.transport.target();
-            if source == target {
-                return Ok(Some(length));
-            }
-
-            if self.follow_target
-                && self.link.ended
-                && source.port() == target.port()
-                && is_kernel_start(&self.buffer[..length])
-            {
-                self.transport.set_target(source);
-                self.link.begin_session(source);
-                return Ok(Some(length));
-            }
-
-            tracing::debug!(%source, "ignored datagram from another peer");
-        }
-    }
-
-    /// Receives and handles one datagram.
+    /// Receives and handles one datagram, and sends what is due again.
     fn pump(&mut self, timeout: Duration) -> Result<Option<Incoming>, KdError> {
-        let Some(length) = self.receive(timeout)? else {
-            return Ok(None);
+        let received = self.transport.recv(&mut self.buffer[..], timeout)?;
+        let incoming = match received {
+            Some((length, source)) => self.handle_datagram(length, source)?,
+            None => None,
         };
 
-        if let Some(trace) = self.trace.as_mut() {
-            trace(
-                Direction::Received,
-                self.transport.target(),
-                &self.buffer[..length],
-            );
+        let now = self.transport.now();
+        if self.link.session.outstanding().is_some() && self.resend.is_due(now) {
+            self.retransmit()?;
         }
 
+        Ok(incoming)
+    }
+
+    /// Handles the datagram in the buffer.
+    fn handle_datagram(
+        &mut self,
+        length: usize,
+        source: SocketAddr,
+    ) -> Result<Option<Incoming>, KdError> {
+        let now = self.transport.now();
+        let clock = now.saturating_duration_since(self.began);
+        let target = self.transport.target();
+        let Self {
+            transport,
+            link,
+            follower,
+            buffer,
+            ..
+        } = self;
+
+        let handling = match follower {
+            Some(follower) => follower.receive(
+                source,
+                &buffer[..length],
+                now,
+                clock,
+                &Target {
+                    address: target,
+                    ended: link.ended,
+                    session: &link.session,
+                },
+                |address| transport.hardware_address(address),
+            )?,
+            None if source == target => Handling::Target,
+            None => Handling::Ignored,
+        };
+
+        if (source == target || self.follower.is_some())
+            && let Some(trace) = self.trace.as_mut()
+        {
+            trace(Direction::Received, source, &self.buffer[..length]);
+        }
+
+        let mut start = None;
+        match handling {
+            Handling::Target => {}
+            Handling::Moved { start: held } => {
+                start = held;
+                self.transport.set_target(source);
+                self.link.begin_session(source);
+            }
+            Handling::Held { control } => {
+                if let Some(control) = control {
+                    self.transmit_to(&control, source)?;
+                }
+                return Ok(None);
+            }
+            Handling::Refused(refusal) => {
+                if source == target {
+                    // The rest of the session would reach another console.
+                    self.link.end_session();
+                }
+                self.link.refuse(source, refusal, now);
+                return Ok(None);
+            }
+            Handling::Ignored => {
+                tracing::debug!(%source, "ignored datagram from another peer");
+                return Ok(None);
+            }
+        }
+
+        self.resend.heard();
+        let datagram = start.as_deref().unwrap_or(&self.buffer[..length]);
         let mut outbox = Outbox::default();
-        let incoming = self
-            .link
-            .handle_datagram(&self.buffer[..length], &mut outbox)?;
+        let incoming = self.link.handle_datagram(datagram, clock, &mut outbox)?;
         self.flush(outbox)?;
 
         Ok(incoming)
     }
 
-    /// Pumps for one interval and retransmits the outstanding packet when
-    /// it is due.
-    fn pump_retransmitting(
-        &mut self,
-        deadline: Instant,
-        last_send: &mut Instant,
-    ) -> Result<Option<Incoming>, KdError> {
-        let slice = deadline
-            .saturating_duration_since(Instant::now())
-            .min(RETRANSMIT_INTERVAL);
-        let incoming = self.pump(slice)?;
+    /// Pumps for at most one retransmission interval.
+    fn pump_until(&mut self, deadline: Instant) -> Result<Option<Incoming>, KdError> {
+        let remaining = deadline.saturating_duration_since(self.transport.now());
 
-        if self.link.session.outstanding().is_some() && last_send.elapsed() >= RETRANSMIT_INTERVAL {
-            self.retransmit()?;
-            *last_send = Instant::now();
-        }
-
-        Ok(incoming)
+        self.pump(remaining.min(REPEAT_INTERVAL))
     }
 
     /// Handles traffic for up to `timeout` while the target runs. Returns
     /// `true` once the kernel waits in a stop.
     pub fn wait_for_stop(&mut self, timeout: Duration) -> Result<bool, KdError> {
-        let deadline = Instant::now() + timeout;
-        let mut last_send = Instant::now();
+        let deadline = self.transport.now() + timeout;
 
         while self.link.stop.is_none() {
-            if Instant::now() >= deadline {
+            if self.transport.now() >= deadline {
                 return Ok(false);
             }
 
-            self.pump_retransmitting(deadline, &mut last_send)?;
+            self.pump_until(deadline)?;
         }
 
-        if !self.link.synchronized {
+        if !self.link.session.is_synchronized() {
             self.synchronize()?;
         }
 
-        Ok(true)
+        Ok(self.link.stop.is_some())
     }
 
     /// Handles traffic for `timeout` without waiting for a stop, for
     /// example while the kernel waits in a stop for the next request.
     pub fn service(&mut self, timeout: Duration) -> Result<(), KdError> {
-        let deadline = Instant::now() + timeout;
-        let mut last_send = Instant::now();
+        let deadline = self.transport.now() + timeout;
 
-        while Instant::now() < deadline {
-            self.pump_retransmitting(deadline, &mut last_send)?;
+        while self.transport.now() < deadline {
+            self.pump_until(deadline)?;
         }
 
         Ok(())
     }
 
     /// Resets packet numbering so the kernel's expected id matches the
-    /// session. The kernel answers with a reset and repeats its stop.
+    /// session. The kernel answers with a reset and repeats its stop, which
+    /// takes the place of the stop reported before: an answer to that one
+    /// would leave the repeated stop to be answered as another.
     fn synchronize(&mut self) -> Result<(), KdError> {
         const RESET_TIMEOUT: Duration = Duration::from_secs(3);
 
-        let deadline = Instant::now() + RESET_TIMEOUT;
+        let kernel = self.link.kernels;
+        let deadline = self.transport.now() + RESET_TIMEOUT;
+        let stop = self.link.stop.take();
         let reset = self.link.session.reset();
         self.transmit(&reset)?;
-        let mut last_send = Instant::now();
+        let mut last_send = self.transport.now();
 
-        while !self.link.synchronized {
-            if Instant::now() >= deadline {
+        while !self.link.session.is_synchronized() || self.link.stop.is_none() {
+            if self.link.kernels != kernel {
+                return Ok(());
+            }
+
+            let now = self.transport.now();
+            if now >= deadline {
+                self.link.stop = self.link.stop.take().or(stop);
+                self.link.session.abandon();
                 return Err(KdError::Timeout {
                     waiting_for: "reset reply",
                     seconds: RESET_TIMEOUT.as_secs(),
                 });
             }
 
-            self.pump(RETRANSMIT_INTERVAL)?;
-
-            if !self.link.synchronized && last_send.elapsed() >= RETRANSMIT_INTERVAL {
+            if !self.link.session.is_synchronized()
+                && now.saturating_duration_since(last_send) >= REPEAT_INTERVAL
+            {
                 self.transmit(&reset)?;
-                last_send = Instant::now();
+                last_send = now;
             }
+
+            self.pump_until(deadline)?;
         }
 
         Ok(())
@@ -320,11 +370,11 @@ where
             .send_request(processor, request, data, &mut outbox)?;
         self.flush(outbox)?;
 
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let mut last_send = Instant::now();
+        let kernel = self.link.kernels;
+        let deadline = self.transport.now() + REQUEST_TIMEOUT;
 
         loop {
-            if Instant::now() >= deadline {
+            if self.transport.now() >= deadline {
                 self.link.session.abandon();
                 return Err(KdError::Timeout {
                     waiting_for: "manipulate reply",
@@ -332,20 +382,23 @@ where
                 });
             }
 
-            if let Some(Incoming::Reply(reply)) =
-                self.pump_retransmitting(deadline, &mut last_send)?
-            {
+            let incoming = self.pump_until(deadline)?;
+            if self.link.kernels != kernel {
+                return Err(KdError::TargetRestarted);
+            }
+            if let Some(Incoming::Reply(reply)) = incoming {
                 return ops::matching_reply(request, reply);
             }
         }
     }
 
+    /// Waits until the kernel read the outstanding packet or ended.
     fn await_acknowledge(&mut self, waiting_for: &'static str) -> Result<(), KdError> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let mut last_send = Instant::now();
+        let kernel = self.link.kernels;
+        let deadline = self.transport.now() + REQUEST_TIMEOUT;
 
-        while self.link.session.outstanding().is_some() {
-            if Instant::now() >= deadline {
+        while self.link.session.outstanding().is_some() && self.link.kernels == kernel {
+            if self.transport.now() >= deadline {
                 self.link.session.abandon();
                 return Err(KdError::Timeout {
                     waiting_for,
@@ -353,7 +406,7 @@ where
                 });
             }
 
-            self.pump_retransmitting(deadline, &mut last_send)?;
+            self.pump_until(deadline)?;
         }
 
         Ok(())
@@ -361,6 +414,12 @@ where
 
     /// Ends the stop and lets the kernel run.
     pub fn resume(&mut self, disposition: ContinueDisposition) -> Result<(), KdError> {
+        self.send_continue(disposition)?;
+
+        self.await_acknowledge("continue acknowledgement")
+    }
+
+    fn send_continue(&mut self, disposition: ContinueDisposition) -> Result<(), KdError> {
         let stop = self.link.stop.take().ok_or(KdError::NotStopped)?;
         self.link.held_reports.clear();
 
@@ -371,15 +430,31 @@ where
             &[],
             &mut outbox,
         )?;
-        self.flush(outbox)?;
 
-        self.await_acknowledge("continue acknowledgement")
+        self.flush(outbox)
     }
 
     /// Resumes from the current stop the way a debugger user expects: a
     /// trap instruction at the program counter is stepped over, and other
     /// exceptions go to the kernel's exception dispatch.
     pub fn continue_from_stop(&mut self) -> Result<(), KdError> {
+        let disposition = self.prepare_continue()?;
+
+        self.resume(disposition)
+    }
+
+    /// Continues as [`Self::continue_from_stop`] does and does not wait for
+    /// the acknowledgement: a kernel that crashed can write its dump first.
+    /// Later calls that handle traffic repeat the request while it is
+    /// outstanding.
+    pub fn release_stop(&mut self) -> Result<(), KdError> {
+        let disposition = self.prepare_continue()?;
+
+        self.send_continue(disposition)
+    }
+
+    /// Steps over a trap instruction at the program counter of the stop.
+    fn prepare_continue(&mut self) -> Result<ContinueDisposition, KdError> {
         let stop = self.link.stop.as_ref().ok_or(KdError::NotStopped)?;
         let processor = stop.processor;
         let pc = stop.pc();
@@ -402,7 +477,7 @@ where
             Some(_) => ContinueDisposition::NotHandled,
         };
 
-        self.resume(disposition)
+        Ok(disposition)
     }
 
     /// Makes `processor` the processor that serves requests. The current

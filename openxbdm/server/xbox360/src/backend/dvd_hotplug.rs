@@ -819,11 +819,8 @@ fn find_channel(
 ) -> Result<&'static ChannelExtension, PatchError> {
     let [major, minor, build, qfe] = version;
     trace(Trace::KernelVersion(version));
-    let retail_17559 = cfg!(feature = "retail-dashlaunch")
-        && major == 2
-        && minor == 0
-        && build == 17559
-        && qfe == 0x8000;
+    let retail_17559 =
+        cfg!(feature = "retail-dashlaunch") && major == 2 && minor == 0 && build == 17559;
     if !retail_17559 && (major != 2 || minor != 0 || qfe != 0x8000) {
         return Err(PatchError::UnsupportedKernel);
     }

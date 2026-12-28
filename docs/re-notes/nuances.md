@@ -71,7 +71,7 @@ lists.
 - Executable writes validate the address and reject device ranges. Retail writes through the console's patched kernel mapping; devkit uses the `MmDbg*` mapping routines. Both call `KeFlushCacheRange` to write back data, then `KeSweepIcacheRange` to invalidate instructions.
 - DashLaunch `launch.xex` occupies `0x91f00000`, so the retail plugin uses `0x91500000`.
 - The retail plugin is keyed and signed with the development key. A retail-keyed build signed with the development key was rejected by `XexLoadImage` on a patched retail console with `STATUS_FILE_CORRUPT_ERROR`.
-- The debug routine and single-step patch come from `DL30` data. Retail reconstruction requires kernel version `2.0.17559.0`, with bit 15 of the raw QFE field ignored. The reconstructed monitor block remains private because an unload-safe control dispatcher would require a trampoline outside the plugin image. Processor blocks are collected with an IPI. Stack-overflow, context-swap, callback, DVD-trace, and trace-hook call sites are absent from the retail kernel; XTrace falls back to the debug routine.
+- The debug routine and single-step patch come from `DL30` data. Retail reconstruction requires kernel build 17559. The QFE field is not checked. The reconstructed monitor block remains private because an unload-safe control dispatcher would require a trampoline outside the plugin image. Processor blocks are collected with an IPI. Stack-overflow, context-swap, callback, DVD-trace, and trace-hook call sites are absent from the retail kernel; XTrace falls back to the debug routine.
 - Retail listeners use the `SystemApp` network caller and socket option `0x5801`. The `DebugMonitor` caller is not initialized.
 
 ## Console

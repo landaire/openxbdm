@@ -60,7 +60,7 @@ const RETAIL_PHYSICAL_PAGE_THRESHOLD: u32 = 0x2_0000;
 pub fn supported_kernel() -> bool {
     let version = kernel_version();
 
-    version.major == 2 && version.minor == 0 && version.build == 17559 && version.qfe_number() == 0
+    version.major == 2 && version.minor == 0 && version.build == 17559
 }
 
 const XEX_PC_TO_FILE_HEADER: Ordinal = match Ordinal::new(412) {

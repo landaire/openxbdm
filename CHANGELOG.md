@@ -63,6 +63,7 @@
 - Add `openxbdm-kd host`: acts as the console's debugger host, serves the kernel's host file requests from `--file` mappings (for example XBDM from a local image), and keeps an image's load-symbols stop (`--stop-on-load`) so memory can be patched before its entry point runs.
 - The host file service fails with `HostFileError`, converted to the FILE_IO reply status.
 - `openxbdm-kd host` serves every kernel that the console starts, after a shadow boot, a reboot, a crash with its dump, or a loss of power, also at another network address. It follows the console to an address with the same hardware address on the local network and reports kernels that it does not serve. It stays at an address given with `--target` or `OPENXBDM_KD_TARGET`. kdnet has no authentication: any machine on the network can pass for the console and read the files given with `--file`.
+- `openxbdm-kd` prints a line that begins with `WARNING` when no kernel reports within 20 s after the last one ended, or when it hears a kernel only after its start. Such a kernel uses the files of the console and not those given with `--file`.
 - `openxbdm-kd` answers the kernel's beacons, so that a kernel that stopped reporting to the host reports again.
 - `openxbdm-kd` no longer ends with an error when an acknowledgement is lost, and does not handle a stop twice that the kernel repeats after a reset.
 - Serving `DEVKIT\FlashEx\xbdm.xex` from the host boots openxbdm without writing the console disk; stopping the host and rebooting returns to stock XBDM.

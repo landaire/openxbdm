@@ -63,6 +63,19 @@ pub fn print_notification(notification: Notification<'_>) {
         Notification::TargetRestarted(address) => {
             println!("target restarted at {address}, new session")
         }
+        Notification::StartUnheard(address) => {
+            println!(
+                "WARNING: the start of the kernel at {address} was not heard; the files that it \
+                 opened before came from the console, not from --file"
+            )
+        }
+        Notification::KernelMissing(silence) => {
+            println!(
+                "WARNING: no kernel was heard for {} s after the last one ended; if the console \
+                 is on, it uses its own files, not those of --file, until it is restarted",
+                silence.as_secs()
+            )
+        }
         Notification::OtherConsole(address) => {
             println!("another console started at {address}; it is not served")
         }

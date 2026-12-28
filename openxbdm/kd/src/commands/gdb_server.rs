@@ -327,6 +327,8 @@ fn console_line(notification: &Notification<'_>) -> Option<ConsoleText> {
         | Notification::FileClosed { .. }
         | Notification::Beacon(_)
         | Notification::TargetRestarted(_)
+        | Notification::StartUnheard(_)
+        | Notification::KernelMissing(_)
         | Notification::OtherConsole(_)
         | Notification::UnidentifiedConsole(_) => None,
     }

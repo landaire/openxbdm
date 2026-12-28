@@ -25,6 +25,7 @@ use crate::follow::Target;
 use crate::host_files::HostFiles;
 use crate::link::Incoming;
 use crate::link::Link;
+use crate::link::Notification;
 use crate::link::NotifyFn;
 use crate::link::Outbox;
 use crate::link::OwnedReply;
@@ -46,6 +47,13 @@ pub enum Direction {
     Received,
 }
 
+/// The wait for the next kernel after the target ended.
+enum NextKernel {
+    NotDue,
+    DueSince(Instant),
+    ReportedMissing,
+}
+
 pub struct KdClient<T>
 where
     T: DatagramTransport,
@@ -55,6 +63,7 @@ where
     link: Link,
     resend: Resend,
     follower: Option<Follower>,
+    next_kernel: NextKernel,
     trace: Option<TraceFn>,
     buffer: Box<[u8; MAX_DATAGRAM_LEN]>,
 }
@@ -73,6 +82,7 @@ where
             link,
             resend: Resend::new(now),
             follower: None,
+            next_kernel: NextKernel::NotDue,
             trace: None,
             buffer: Box::new([0; MAX_DATAGRAM_LEN]),
         }
@@ -181,8 +191,28 @@ where
         if self.link.session.outstanding().is_some() && self.resend.is_due(now) {
             self.retransmit()?;
         }
+        self.report_missing_kernel(now);
 
         Ok(incoming)
+    }
+
+    /// Reports once that no kernel followed the one that ended. A kernel that
+    /// does not find the host at its start opens every file from its own
+    /// devices, and nothing else shows it.
+    fn report_missing_kernel(&mut self, now: Instant) {
+        /// Development kits were heard again after 2 to 15 s.
+        const LONGEST_START: Duration = Duration::from_secs(20);
+
+        self.next_kernel = match self.next_kernel {
+            _ if !self.link.ended => NextKernel::NotDue,
+            NextKernel::NotDue => NextKernel::DueSince(now),
+            NextKernel::DueSince(end) if now.saturating_duration_since(end) >= LONGEST_START => {
+                self.link.notify(Notification::KernelMissing(LONGEST_START));
+                NextKernel::ReportedMissing
+            }
+            NextKernel::DueSince(end) => NextKernel::DueSince(end),
+            NextKernel::ReportedMissing => NextKernel::ReportedMissing,
+        };
     }
 
     /// Handles the datagram in the buffer.

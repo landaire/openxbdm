@@ -62,6 +62,11 @@ pub enum Notification<'a> {
     /// Another kernel runs on the console, at this address, and a session
     /// with it began.
     TargetRestarted(SocketAddr),
+    /// The first packet of the restarted target was not its first message.
+    /// It opened files from its own devices before.
+    StartUnheard(SocketAddr),
+    /// No kernel was heard for this long after the last one ended.
+    KernelMissing(Duration),
     /// Another console started at this address. It is not served.
     OtherConsole(SocketAddr),
     /// A console started at this address, and nothing shows that it is the
@@ -127,6 +132,8 @@ pub(crate) struct Link {
     pub(crate) kernels: u64,
     /// The kernel announced its end. Threads that still run can print later.
     pub(crate) ended: bool,
+    /// The first message of a restarted target is due.
+    is_start_due: bool,
     pub(crate) stop: Option<StopReport>,
 
     pub(crate) notify: Option<NotifyFn>,
@@ -153,6 +160,7 @@ impl Link {
             address,
             kernels: 1,
             ended: false,
+            is_start_due: false,
             stop: None,
             notify: None,
             files: HostFiles::default(),
@@ -229,6 +237,7 @@ impl Link {
     fn kernel_restarted(&mut self) {
         self.kernels += 1;
         self.ended = false;
+        self.is_start_due = true;
         self.stop = None;
         self.held_reports.clear();
         self.files.close_all();
@@ -265,7 +274,16 @@ impl Link {
                     self.kernel_restarted();
                 }
 
-                match Message::decode(&packet) {
+                let message = Message::decode(&packet);
+                let is_start = matches!(
+                    &message,
+                    Ok(Message::StateChange(change)) if change.is_kernel_load()
+                );
+                if std::mem::take(&mut self.is_start_due) && !is_start {
+                    self.notify(Notification::StartUnheard(self.address));
+                }
+
+                match message {
                     Ok(Message::Manipulate(_)) => {
                         Ok(Some(Incoming::Reply(OwnedReply::new(packet.payload())?)))
                     }

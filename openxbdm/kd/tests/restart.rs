@@ -170,6 +170,16 @@ impl Run {
             .count()
     }
 
+    fn warnings(&self) -> Vec<String> {
+        self.notifications
+            .lock()
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("KernelMissing") || line.starts_with("StartUnheard"))
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn transcript(&self) -> String {
         format!(
             "{}\n{}",
@@ -642,6 +652,50 @@ fn unheard_start_is_served() {
             );
         }
     }
+}
+
+/// The second kernel of a start never reaches the host, which says so once and
+/// serves the next start.
+#[test]
+fn missing_kernel_is_reported() {
+    let start = [
+        first_stage(APIPA, Duration::ZERO),
+        first_stage(DHCP, seconds(90)),
+        second_stage(DHCP, []),
+    ];
+    let run = Run::new(vec![Console::new(CONSOLE, start)], Faults::default());
+
+    assert_eq!(
+        run.outcomes(0),
+        [
+            not_mapped(0),
+            served(0, KERNEL),
+            not_mapped(1),
+            served(1, KERNEL),
+            served(2, XAM),
+        ]
+    );
+    assert_eq!(run.warnings(), ["KernelMissing(20s)"]);
+}
+
+#[test]
+fn served_starts_give_no_warning() {
+    for console in [crashing_console(), console_at_one_address()] {
+        let run = Run::new(vec![console], Faults::default());
+        assert_eq!(run.warnings(), [""; 0], "{}", run.transcript());
+    }
+}
+
+/// The host hears a kernel only after its first message was given up.
+#[test]
+fn kernel_heard_late_is_reported() {
+    let faults = Faults {
+        lost_start: Some(1),
+        ..Faults::default()
+    };
+    let run = Run::new(vec![console_at_one_address()], faults);
+
+    assert_eq!(run.warnings(), [format!("StartUnheard({DHCP})")]);
 }
 
 /// The first kernel dies in its first load, and the first packet of the next

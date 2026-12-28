@@ -324,7 +324,7 @@ unit test and `tests/*.rs` file.
 
 Dual-licensed under either of:
 
-- Apache License, Version 2.0
-- MIT license
+- [Apache License, Version 2.0](LICENSE-APACHE)
+- [MIT license](LICENSE-MIT)
 
 at your option.

@@ -33,7 +33,9 @@ in
     pkgs.python3
   ] ++ pkgs.lib.optionals systemEnvironment.isLinux (
     systemEnvironment.libraries
-    ++ [ pkgs.clang pkgs.pkg-config ]
+    # Host links run `c++ -fuse-ld=lld` (toolchains/BUCK). The rustc of the
+    # PPC64 toolchain has no lld of its own for build scripts.
+    ++ [ pkgs.clang pkgs.lld pkgs.pkg-config ]
   );
 
   env = systemEnvironment.env;
